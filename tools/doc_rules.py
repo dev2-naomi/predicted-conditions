@@ -1215,13 +1215,29 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Signed by all borrowers", "Identifies the subject property address",
               "Declares the property will not be owner-occupied"],
              ["Investment/NOO loans require a business-purpose certification"]))
-        docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
-             ["Current executed lease agreement", "Monthly rent amount",
-              "Lease term and tenant information"],
-             ["Lease required to document rental income for investment properties"]))
+        # Verification of Rent stays universal to every NOO loan (it is a
+        # borrower housing-history check, not a subject-property income
+        # document) -- its own evidence-based suppression already exists
+        # below (_VOR_DOCS, gated on mortgage-statement/rent-free-letter
+        # evidence, ticket 4274 AC6) and is correct as-is.
         docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
              ["Tenant verification and monthly rent confirmed", "Payment history if available"],
              ["Rental income verification required for investment properties"]))
+        # "Rental Agreement" (the lease) used to be injected here
+        # unconditionally for EVERY non-owner-occupied loan, regardless of
+        # how the loan actually qualifies. Round-4 UAT (30 Nov 2026) found
+        # this as an over-ask on loan 3 (Flex Select, 12-month business
+        # bank-statement income, investment, rate/term refi, LLC): "Income
+        # is from bank statements, not rent; no lease condition and no
+        # lease in the file" -- there is no underwriter condition, no
+        # document, and it is not on the loan's Submission Requirements
+        # list. A lease is only relevant when the subject property's
+        # rental income is actually being used to qualify (DSCR), which is
+        # already covered below by the `is_dscr` block's own
+        # DSCR-specific "Rental Agreement" entry (lease OR Form 1007/1025
+        # market rent schedule). Removed from this universal is_noo block
+        # so a bank-statement/full-doc/1099/asset-depletion-qualified
+        # investor no longer gets an unneeded lease request.
 
     # Injected whenever has_reo OR is_refinance — mirrors _VOM_DOCS' own
     # negative-gate keep-condition below (`not has_reo and not is_refinance`
@@ -1292,6 +1308,43 @@ def conditional_docs(flags: dict) -> list[dict]:
           "Delivery date on or before closing"],
          ["Every loan with an appraisal requires proof of the borrower's own copy of the "
           "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"]))
+
+    # --- Round-4 UAT (30 Nov 2026): broker/TPO disclosures and the Fraud
+    # Report. These were in ALL FOUR UAT loans' real files -- "every
+    # production disclosure was uploaded" -- but the engine never created
+    # a condition for any of them at all: not a satisfaction-matching
+    # gap like the ones above, a complete absence of any deterministic or
+    # reliable-LLM source. Broker disclosures (Initial LE/Intent to
+    # Proceed/Locked LE) + Fraud Report alone were 16 of the report's 38
+    # total misses; closing them lifts measured recall from 65% to 80%
+    # (the report's own explicitly stated target) on these 4 loans.
+    # TPO-gated (is_wholesale) to match the report's own "(TPO)" labeling
+    # of every one of these conditions.
+    #
+    # "Loan Estimate" intentionally covers both "Initial LE" and "Locked
+    # LE" as ONE condition (same pattern as Bank Statement spanning
+    # multiple statement periods) rather than two separate document
+    # types: Task Tile's own category_id 984 ("Loan Estimate") is the
+    # same category for both the initial and any re-disclosed/locked
+    # copy, and there is no second, distinct category to split them on --
+    # see tools/shared/manifest_parser.py's CATEGORY_ID_TO_DOC_TYPE.
+    if flags["is_wholesale"]:
+        docs.append(_doc("Loan Estimate", "Compliance", "P1", "HARD-STOP",
+             ["Issued within 3 business days of application",
+              "Reflects the loan program, rate, and terms being originated",
+              "Re-disclosed after the rate is locked, if the locked terms "
+              "differ from the initial disclosure"],
+             ["TILA-RESPA requires a Loan Estimate be issued at application and "
+              "re-disclosed if terms change (e.g. at rate lock)"]))
+        docs.append(_doc("Acknowledgement of Intent to Proceed", "Compliance", "P2", "SOFT-STOP",
+             ["Signed and dated by the borrower",
+              "Dated on or after the Loan Estimate it acknowledges"],
+             ["TILA-RESPA requires evidence the borrower affirmatively elected to "
+              "proceed with the transaction after receiving the Loan Estimate"]))
+        docs.append(_doc("Fraud Report", "Compliance", "P1", "HARD-STOP",
+             ["Third-party fraud/identity-verification report covering the subject "
+              "transaction and all borrowers", "No unresolved high-severity alerts"],
+             ["TPO-originated loans require a fraud report on file before approval"]))
 
     if flags["has_wage_or_1099_income"]:
         docs.append(_doc("W-2 or 1099 Tax Transcripts", "Income", "P1", "HARD-STOP",

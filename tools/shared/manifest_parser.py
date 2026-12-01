@@ -154,7 +154,7 @@ CATEGORY_ID_TO_DOC_TYPE: dict[int, str] = {
     2100: "compliance_notice",  # IRS 4506-C
     1096: "compliance_notice",  # Compliance Report
     352:  "other",              # Underwriting Decision
-    1118: "other",              # Fraud Report
+    1118: "fraud_report",       # Fraud Report -- see Loan Estimate comment above
     2105: "other",              # Exception Request Form
     2176: "other",              # CTC Checklist
     363:  "other",              # Income Calculations Worksheet
@@ -191,7 +191,17 @@ CATEGORY_ID_TO_DOC_TYPE: dict[int, str] = {
     866:  "other",    # Per Diem Interest Charge Disclosure
     877:  "other",    # Anti Coercion Statement
     905:  "other",    # Machine Copies Notice
-    984:  "other",    # Loan Estimate
+    # Round-4 UAT (30 Nov 2026): Loan Estimate, Acknowledgement of Intent
+    # to Proceed, and Fraud Report (below, category 1118) were in every
+    # one of the 4 test loans' real files but had no dedicated doc_type
+    # (all fell into the generic "other" bucket, which no document
+    # request's alias set could ever specifically target) -- confirmed as
+    # the root cause of 16 of the report's 38 missed underwriter
+    # conditions. See tools/doc_rules.py's new is_wholesale-gated "Loan
+    # Estimate" / "Acknowledgement of Intent to Proceed" / "Fraud Report"
+    # conditions, and tools/merger_tools.py's matching new
+    # _DOCTYPE_ALIASES entries.
+    984:  "loan_estimate",           # Loan Estimate
     1019: "other",    # Acknowledgement of Receipt of Loan Estimate
     1020: "other",    # Homeownership Counseling Org List ack
     1021: "other",    # Appraisal Report for Lenders Use Disclosure
@@ -199,7 +209,7 @@ CATEGORY_ID_TO_DOC_TYPE: dict[int, str] = {
     1025: "other",    # Mortgage Fraud FBI notice
     1026: "other",    # Notice of Furnishing Negative Information
     1027: "other",    # Voluntary Info for Gov Monitoring
-    1028: "other",    # Acknowledgement of Intent to Proceed
+    1028: "intent_to_proceed",  # Acknowledgement of Intent to Proceed
     1029: "other",    # Title Insurance Notice
     1038: "other",    # Homeownership Counseling Org List
     1081: "other",    # Fair Credit Report Act Disclosure

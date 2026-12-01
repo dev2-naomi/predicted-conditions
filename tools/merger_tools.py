@@ -123,6 +123,10 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         # present in the file but never matched Bank Statement/Asset
         # requests because "other asset" wasn't in this alias set.
         "other asset",
+        # Round-4 UAT: "Bank Statements 12" (loan 3) duplicated the linked
+        # "Bank Statement" condition -- same 19-statement bundle, a second
+        # LLM-phrased name with no alias entry to collapse it.
+        "bank statements 12",
     },
     # Generic eligibility-engine-flagged "Asset" document_type (distinct
     # from the mandatory-floor "Bank Statement" doc above) -- only genuinely
@@ -142,6 +146,10 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     },
     "government-issued photo id": {
         "drivers license", "passport", "photo id", "identification",
+        # Round-4 UAT (30 Nov 2026): "Valid Id" (loan 3) duplicated the
+        # linked "Government-Issued Photo ID" condition -- same ID
+        # document, different LLM-phrased name.
+        "valid id", "photo identification",
     },
     "irs 4506-c authorization": {
         "4506-c", "4506c", "irs form 4506-c", "tax transcript authorization",
@@ -265,6 +273,38 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "federal tax id number": {
         "ein letter", "ein confirmation", "federal tax id", "tax id number",
         "employer identification number",
+        # Round-4 UAT (30 Nov 2026) found "Ein" and "Federal EIN" as two
+        # SEPARATE conditions on the same loan (loans 3 and 4), both
+        # pointing at the same EIN letter -- bare "ein" and "federal ein"
+        # were never in this alias set, so an LLM module proposing
+        # document_type "Ein" or "Federal EIN" literally (rather than the
+        # canonical "Federal Tax ID Number") never collapsed into this
+        # bucket at merge time, producing a duplicate condition under a
+        # different name for the same document.
+        "ein", "federal ein",
+    },
+    # Round-4 UAT: "W2 2 Years" (loan 1) duplicated the linked "W2"
+    # condition -- same document, different LLM-phrased name, with no
+    # alias entry at all to collapse them at merge time.
+    "w2": {
+        "w2 2 years", "w-2 2 years", "w2s", "form w-2",
+    },
+    # Round-4 UAT: "Paystubs 30 Days" (loan 1) duplicated the linked
+    # "Paystub" condition -- same gap as "w2" above.
+    "paystub": {
+        "paystubs 30 days", "paystubs", "pay stubs", "pay stub",
+    },
+    # Round-4 UAT: "Itin Approval Letter" (loan 3) duplicated the linked
+    # "ITIN" condition -- same gap as "w2"/"paystub" above.
+    "itin": {
+        "itin approval letter", "itin letter", "cp-565", "cp565",
+    },
+    # Round-4 UAT: "Proof Ownership" (loan 3) duplicated the linked
+    # "Ownership Interest Certification" condition -- the tax preparer's
+    # letter/Statement of Information confirming 100% ownership is the
+    # SAME evidence either name would ask for.
+    "ownership interest certification": {
+        "proof ownership", "proof of ownership", "ownership certification",
     },
     "certificate of good standing": {
         "good standing certificate", "certificate of status",
@@ -339,6 +379,13 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "title company e&o insurance": {
         "e&o insurance", "errors and omissions insurance", "eo insurance",
         "title company e&o",
+        # Round-4 UAT (30 Nov 2026) confirmed the REAL Task Tile category
+        # name against actual UAT manifests (4 of 4 loans, "in the file,
+        # not linked"): "Insurance for E&O" (and its indexer-rendered
+        # variant "Insurance for Error and Omissions") -- category_id 1473
+        # in tools/shared/manifest_parser.py's CATEGORY_ID_TO_DOC_TYPE.
+        # None of the guessed aliases above matched it.
+        "insurance for e&o", "insurance for error and omissions",
     },
     "closing protection letter": {
         "cpl", "insured closing letter", "icl",
@@ -349,6 +396,23 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "appraisal delivery confirmation": {
         "appraisal delivery", "proof of appraisal delivery",
         "appraisal receipt confirmation", "evidence of appraisal delivery",
+        # Round-4 UAT (30 Nov 2026) confirmed the REAL Task Tile category
+        # name against actual UAT manifests (4 of 4 loans, "in the file,
+        # not linked"): "Certified Report Delivery Confirmation" --
+        # category_id 2142 in tools/shared/manifest_parser.py's
+        # CATEGORY_ID_TO_DOC_TYPE. None of the guessed aliases above
+        # matched it.
+        "certified report delivery confirmation",
+    },
+    # Round-4 UAT: this canonical type had NO alias entry at all (unlike
+    # every other title document). The real Task Tile category name for
+    # the Smart Fees title fee report is "Title Fee Sheet"/"Smart Fee"
+    # (the NQMF submission-requirements checklist's own names, see
+    # tools/shared/normalize.py's request-side alias of the same names) --
+    # confirmed "in the file, not linked" on 4 of 4 UAT loans, the single
+    # most repeated finding in the whole report.
+    "title invoice": {
+        "title fee sheet", "smart fee", "smartfee", "title fee",
     },
     "w-2 or 1099 tax transcripts": {
         "tax transcripts", "irs tax transcripts", "w2 transcripts",
@@ -363,17 +427,52 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "air certification": {
         "air cert", "appraiser independence certification",
     },
+    # Round-4 UAT (30 Nov 2026): new broker/TPO-disclosure conditions
+    # (tools/doc_rules.py's is_wholesale-gated block) -- real Task Tile
+    # category names, confirmed against tools/shared/manifest_parser.py's
+    # CATEGORY_ID_TO_DOC_TYPE (category_ids 984/1028/1118).
+    "loan estimate": {
+        "loan_estimate", "initial loan estimate", "initial le",
+        "locked loan estimate", "locked le", "le",
+    },
+    "acknowledgement of intent to proceed": {
+        "intent_to_proceed", "intent to proceed", "acknowledgement of intent",
+    },
+    "fraud report": {
+        "fraud_report", "fraud report (tpo)",
+    },
 }
 
 
 def _get_aliases(doc_type: str) -> set[str]:
-    """Return all names (including the original) that count as the same doc."""
+    """Return all names (including the original) that count as the same doc.
+
+    Round-4 UAT fix (30 Nov 2026): a document_request's `document_type`
+    field can survive merge/dedup as ANY one of a family's synonym
+    spellings ("Ein" or "Federal EIN", not necessarily the canonical
+    "Federal Tax Id Number" dict key) -- _merge_two/
+    _collapse_duplicate_canonical_types keep whichever raw name was
+    FIRST-seen, not a canonicalized form. Previously, looking this
+    function up by a non-canonical synonym key only ever returned that
+    one bare word -- the rest of the family's real-world aliases (e.g.
+    "ein letter", "employer identification number") were silently
+    unreachable unless the literal canonical dict key happened to be
+    what survived the merge. Now also resolves `doc_type` through
+    `_canonical_doc_type()` and unions in whatever that canonical key's
+    own alias set carries, so the full family of names is always
+    reachable regardless of which synonym happened to win.
+    """
     key = doc_type.strip().lower()
     aliases = {key, key.replace(" ", "_"), key.replace("_", " ")}
-    for alias_map in (_DOCTYPE_ALIASES, _DOCTYPE_BLANKET_ALIASES, _DOCTYPE_EVIDENCE_ALIASES):
-        for mapped in alias_map.get(key, set()):
-            m = mapped.strip().lower()
-            aliases.update({m, m.replace(" ", "_"), m.replace("_", " ")})
+    canon_key = _canonical_doc_type(doc_type)
+    lookup_keys = {key, canon_key} if canon_key else {key}
+    if canon_key and canon_key != key:
+        aliases.update({canon_key, canon_key.replace(" ", "_"), canon_key.replace("_", " ")})
+    for lookup_key in lookup_keys:
+        for alias_map in (_DOCTYPE_ALIASES, _DOCTYPE_BLANKET_ALIASES, _DOCTYPE_EVIDENCE_ALIASES):
+            for mapped in alias_map.get(lookup_key, set()):
+                m = mapped.strip().lower()
+                aliases.update({m, m.replace(" ", "_"), m.replace("_", " ")})
     return aliases
 
 
@@ -469,6 +568,11 @@ _CANONICAL_NAMES: dict[str, str] = {
     # already resolves to).
     "photo id": "government id",
     "identification": "government id",
+    # Round-4 UAT (30 Nov 2026): "Valid Id" (loan 3) duplicated the
+    # linked "Government-Issued Photo ID" condition -- same dead-end
+    # problem as "photo id"/"identification" above, same fix.
+    "valid id": "government id",
+    "photo identification": "government id",
     # 2026-10-13: canonical key flipped from singular to plural. Originally
     # both forms collapsed onto the singular "borrower authorization"
     # because, at the time, doc_rules.py's mandatory_docs() floor doc used
