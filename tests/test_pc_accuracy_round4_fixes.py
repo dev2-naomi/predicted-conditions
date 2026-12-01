@@ -53,6 +53,7 @@ from tools.merger_tools import (
     _coerce_amount,
     _apply_1099_owner_backstop,
     _extract_1099_payer_name,
+    _collapse_duplicate_canonical_types,
 )
 from tools.shared.manifest_parser import CATEGORY_ID_TO_DOC_TYPE
 from tools.shared.xml_parser import parse_mismo_xml, xml_to_loan_profile
@@ -824,3 +825,156 @@ class Test1099OwnerBackstop:
             "Form 1099-NEC", [_1099_UNRELATED_SPEC], satisfied, all_fields, loan_facts,
         )
         assert len(satisfied) == 1
+
+
+# ---------------------------------------------------------------------------
+# Group 8: remaining round-4 fixes found while reviewing the report item by
+# item after the EMD/1099 work above -- 2 Task Tile alias gaps (Group A)
+# + 3 new guideline-grounded document types that were entirely dependent on
+# the per-module LLM before this (Group D: Entity Guaranty, Gift docs,
+# universal housing history).
+# ---------------------------------------------------------------------------
+
+class TestAssetStatementReservesAlias:
+    def test_canonicalizes_to_bank_statement(self):
+        assert _canonical_doc_type("Asset Statement Reserves") == "bank statement"
+
+    def test_merges_with_bank_statement_on_the_same_loan(self):
+        """Round-4 UAT (4 of 4 loans): bank statements in the file were
+        linking only to the 'Bank Statement' condition, leaving a separate
+        'Asset Statement Reserves' condition open for the same evidence."""
+        docs = [
+            {"document_type": "Bank Statement", "document_category": "Assets",
+             "specifications": [], "satisfied_specifications": [], "document_ids": ["a"]},
+            {"document_type": "Asset Statement Reserves", "document_category": "Assets",
+             "specifications": [], "satisfied_specifications": [], "document_ids": []},
+        ]
+        merged = _collapse_duplicate_canonical_types(docs)
+        assert len(merged) == 1
+
+
+class TestWageAndIncomeTranscriptAlias:
+    def test_canonicalizes_to_w2_or_1099_transcripts(self):
+        assert _canonical_doc_type("Wage and Income Transcript") == "w-2 or 1099 tax transcripts"
+        assert _canonical_doc_type("IRS Wage and Income Transcript") == "w-2 or 1099 tax transcripts"
+
+
+class TestRentFreeLetterAliasConsistency:
+    def test_hyphen_and_no_hyphen_forms_share_one_bucket(self):
+        assert _canonical_doc_type("Rent-Free Letter") == _canonical_doc_type("Rent Free Letter")
+
+
+class TestEntityGuarantyDocument:
+    def test_llc_vesting_gets_entity_guaranty(self):
+        ss = _ss(_eligibility_data={"application_data": {"LLCOrLegalEntity": True}})
+        flags = derive_flags(ss)
+        assert flags["is_llc"] is True
+        docs = _floor_and_conditional(flags)
+        assert "Entity Guaranty" in _types(docs)
+
+    def test_individual_vesting_gets_no_entity_guaranty(self):
+        flags = _flags()
+        assert flags["is_llc"] is False
+        docs = _floor_and_conditional(flags)
+        assert "Entity Guaranty" not in _types(docs)
+
+
+class TestGiftDocuments:
+    def test_gift_indicator_adds_gift_letter_and_verification(self):
+        flags = _flags(asset_profile={"has_gift_indicators": True})
+        assert flags["has_gift"] is True
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Gift Letter" in types
+        assert "Gift Funds Verification" in types
+
+    def test_no_gift_indicator_gets_no_gift_documents(self):
+        flags = _flags(asset_profile={"has_gift_indicators": False})
+        assert flags["has_gift"] is False
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Gift Letter" not in types
+        assert "Gift Funds Verification" not in types
+
+
+class TestUniversalHousingHistory:
+    """Round-4 UAT: 'Housing history (rent-free letter, VOR, rent receipt,
+    mortgage history)' missed on loans 1 and 4 -- both owner-occupied, so
+    the pre-existing is_noo-only Verification of Rent block never fired."""
+
+    def test_owner_occupied_currently_renting_gets_vor(self):
+        flags = _flags(
+            occupancy="Owner-Occupied",
+            residences=[{"type": "Current", "basis": "Rent"}],
+        )
+        assert flags["is_noo"] is False
+        assert flags["current_residence_basis"] == "rent"
+        docs = _floor_and_conditional(flags)
+        assert "Verification of Rent" in _types(docs)
+
+    def test_owner_occupied_living_rent_free_gets_rent_free_letter(self):
+        flags = _flags(
+            occupancy="Owner-Occupied",
+            residences=[{"type": "Current", "basis": "LivingRentFree"}],
+        )
+        assert flags["current_residence_basis"] == "livingrentfree"
+        docs = _floor_and_conditional(flags)
+        assert "Rent-Free Letter" in _types(docs)
+
+    def test_owner_occupied_owns_current_residence_gets_vom(self):
+        flags = _flags(
+            occupancy="Owner-Occupied",
+            residences=[{"type": "Current", "basis": "Own"}],
+        )
+        assert flags["current_residence_basis"] == "own"
+        docs = _floor_and_conditional(flags)
+        assert "Verification of Mortgage" in _types(docs)
+
+    def test_vom_not_dropped_by_negative_gate_when_triggered_by_own_residence(self):
+        """The pre-existing VOM negative gate drops it when NOT has_reo
+        and NOT is_refinance -- must not also drop it when it was injected
+        for housing-history reasons (current_residence_basis == 'own')."""
+        flags = _flags(
+            purpose="Purchase", occupancy="Owner-Occupied", reo_summary={"total_properties_owned": 0},
+            residences=[{"type": "Current", "basis": "Own"}],
+        )
+        assert flags["has_reo"] is False
+        assert flags["is_refinance"] is False
+        docs = apply_negative_gates(_floor_and_conditional(flags), flags)[0]
+        assert "Verification of Mortgage" in _types(docs)
+
+    def test_no_residence_data_forces_nothing(self):
+        flags = _flags(occupancy="Owner-Occupied")
+        assert flags["current_residence_basis"] is None
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Rent-Free Letter" not in types
+        # Verification of Mortgage/Rent may still appear via other
+        # triggers (has_reo/is_refinance/is_noo) but not via this one --
+        # covered by this class's other tests using the default no-REO,
+        # purchase, owner-occupied base scenario.
+
+    def test_prior_residence_basis_is_ignored_only_current_counts(self):
+        flags = _flags(
+            occupancy="Owner-Occupied",
+            residences=[
+                {"type": "Prior", "basis": "Rent"},
+                {"type": "Current", "basis": "Own"},
+            ],
+        )
+        assert flags["current_residence_basis"] == "own"
+
+    def test_investor_who_also_currently_rents_still_gets_one_vor_not_two(self):
+        """Both the is_noo block's own VOR trigger AND the new universal
+        housing-history VOR trigger fire on the same loan -- must not
+        produce two separate 'Verification of Rent' document_requests."""
+        flags = _flags(
+            occupancy="Investment", purpose="Refinance",
+            income_profile={"income_doc_label": "DSCR"}, program="Investor DSCR",
+            residences=[{"type": "Current", "basis": "Rent"}],
+        )
+        assert flags["is_noo"] is True
+        assert flags["current_residence_basis"] == "rent"
+        docs = _floor_and_conditional(flags)
+        vor_count = sum(1 for d in docs if d["document_type"] == "Verification of Rent")
+        assert vor_count == 1

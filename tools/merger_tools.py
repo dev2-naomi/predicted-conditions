@@ -114,6 +114,17 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         # Confirmed against eligibility-engine repo source, not just the
         # payload output.
         "most recent asset statement for proof reserves",
+        # Round-4 UAT (30 Nov 2026, 4 of 4 loans): "Asset Statement
+        # Reserves" is a separate eligibility-sourced condition name for
+        # the exact same evidence as "Bank Statement" -- bank statements
+        # in the file were linking only to the "Bank Statement" condition,
+        # leaving "Asset Statement Reserves" open even though it's the
+        # identical requirement under a different display name. Folding
+        # it into this same canonical bucket both lets a submitted bank
+        # statement satisfy it AND lets the existing duplicate-canonical-
+        # type collapse (ticket 4274 AC7) merge the two into one request.
+        "asset statement reserves", "asset statement for reserves",
+        "proof of reserves",
         # Manifest category_id 827 ("Other Asset") -- brokerage/investment/
         # trust account statements that carry the same evidence shape as a
         # bank statement (institution, owner, account number, balance) but
@@ -417,6 +428,21 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "w-2 or 1099 tax transcripts": {
         "tax transcripts", "irs tax transcripts", "w2 transcripts",
         "1099 transcripts", "w-2 transcripts",
+        # Round-4 UAT (30 Nov 2026, loan 1): "the IRS wage and income
+        # transcripts for 2024 and 2025... are in the file" -- the IRS's
+        # own standard term for this exact document, not previously
+        # aliased.
+        "wage and income transcript", "wage and income transcripts",
+        "irs wage and income transcript",
+    },
+    # Round-4 UAT (30 Nov 2026): new universal housing-history document
+    # type (see tools/doc_rules.py's _current_residence_basis), hyphen/
+    # no-hyphen variants folded into one canonical bucket so matching
+    # doesn't silently split across "rent-free letter" vs "rent free
+    # letter" depending on which way a given caller spells it.
+    "rent-free letter": {
+        "rent free letter", "letter of rent free", "letter of rent-free",
+        "rent-free letter from property owner",
     },
     "articles of organization": {
         "certificate of organization", "certificate of formation",

@@ -230,6 +230,7 @@ def derive_flags(ss: dict) -> dict:
         "has_reo": total_props > 0,
         "has_large_deposits": bool(assets.get("has_large_deposit_flags")),
         "has_gift": bool(assets.get("has_gift_indicators")),
+        "current_residence_basis": _current_residence_basis(ss),
         "has_loan_application": _has_loan_application(ss),
         "has_asset_statement": _has_asset_statement(ss),
         "flood_insurance_required": flood_insurance_required,
@@ -489,6 +490,29 @@ def _has_rent_free_letter(ss: dict) -> bool:
         if any(tok in name or tok in dtype for tok in _RENT_FREE_LETTER_TOKENS):
             return True
     return False
+
+
+# Round-4 UAT (30 Nov 2026): "Housing history (rent-free letter, VOR, rent
+# receipt, mortgage history)" was missed on loans 1 and 4 -- guideline-
+# grounded (data/guidelines.md's "HOUSING HISTORY" section: "All programs
+# require verification of the borrower's housing history"), this is a
+# UNIVERSAL requirement, not something gated on investment/NOO occupancy
+# the way the existing is_noo-only Verification of Rent block is. Confirmed
+# against real loan XML data (BorrowerResidencyBasisType is present on all
+# 4 local fixtures with residence data: "Own"/"Rent"/"LivingRentFree") --
+# not a guess at field names, an actual confirmed MISMO enum.
+def _current_residence_basis(ss: dict) -> str | None:
+    """Lowercased BorrowerResidencyBasisType ("own"/"rent"/"livingrentfree")
+    of the CURRENT residence (BorrowerResidencyType == "Current"), or None
+    when no residence data is present at all. See module comment above and
+    tools/shared/xml_parser.py's _extract_residences()."""
+    for res in ss.get("residences") or []:
+        if not isinstance(res, dict):
+            continue
+        if str(res.get("type") or "").strip().lower() == "current":
+            basis = res.get("basis")
+            return str(basis).strip().lower() if basis else None
+    return None
 
 
 def _appraisal_ordered_for_different_lender(ss: dict) -> bool:
@@ -1239,6 +1263,39 @@ def conditional_docs(flags: dict) -> list[dict]:
         # so a bank-statement/full-doc/1099/asset-depletion-qualified
         # investor no longer gets an unneeded lease request.
 
+    # Universal housing-history floor (round-4 UAT, 30 Nov 2026 -- see
+    # _current_residence_basis' module comment): "all programs require
+    # verification of the borrower's housing history" per guideline, keyed
+    # off the CURRENT residence's own basis rather than occupancy/NOO
+    # status. Deliberately separate from the is_noo block's own
+    # NOO-always Verification of Rent above -- on an owner-occupied loan
+    # where the borrower currently rents their existing home (e.g. loan 1:
+    # new-construction primary purchase), nothing above would ever inject
+    # VOR at all. Same canonical type either way, so if BOTH triggers fire
+    # on the same loan (e.g. an investor who also currently rents) they
+    # collapse into one request downstream, not two.
+    basis = flags.get("current_residence_basis")
+    if basis == "rent" and "Verification of Rent" not in {d["document_type"] for d in docs}:
+        docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
+             ["Institutional VOR or, if a private-party landlord, a copy of the lease plus "
+              "12 consecutive months of canceled checks/bank statements/Venmo-PayPal "
+              "records", "Combined late mortgage/rental payments over the past 12 months "
+              "must be current at closing"],
+             ["Housing history verification is required for every program when the "
+              "borrower's current residence is rented"]))
+    elif basis == "livingrentfree":
+        docs.append(_doc("Rent-Free Letter", "Income", "P2", "SOFT-STOP",
+             ["Signed by the property owner", "Confirms the borrower resides there free of "
+              "any rent obligation"],
+             ["Borrowers living rent-free must provide a rent-free letter from the "
+              "property owner in place of a Verification of Rent"]))
+    elif basis == "own":
+        docs.append(_doc("Verification of Mortgage", "Credit", "P1", "SOFT-STOP",
+             ["12-month payment history for the current residence's mortgage",
+              "Current balance and payment amount"],
+             ["Housing history verification is required for every program when the "
+              "borrower's current residence carries its own mortgage"]))
+
     # Injected whenever has_reo OR is_refinance — mirrors _VOM_DOCS' own
     # negative-gate keep-condition below (`not has_reo and not is_refinance`
     # drops it), so VOM's presence is no longer purely up to whichever way
@@ -1248,7 +1305,10 @@ def conditional_docs(flags: dict) -> list[dict]:
     # backing for VOM — confirmed via 3x rerun testing to flip the doc-type
     # set 1-in-3 runs even though occupancy/REO/purpose were 100% stable
     # across those reruns (see _segoviano_consistency.py results).
-    if flags["has_reo"] or flags["is_refinance"]:
+    if (
+        (flags["has_reo"] or flags["is_refinance"])
+        and "Verification of Mortgage" not in {d["document_type"] for d in docs}
+    ):
         docs.append(_doc("Verification of Mortgage", "Credit", "P1", "SOFT-STOP",
              ["12-month payment history for all mortgages", "Current balance and payment amount"],
              ["Mortgage payment verification required for borrowers with existing real estate "
@@ -1370,6 +1430,54 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["IRS-issued EIN document (CP 575, EIN confirmation, or SS-4)",
               "Entity name matches the loan application and vesting documents"],
              ["Multi-member LLCs require an EIN on file per NQMF guidelines"]))
+        # Round-4 UAT (30 Nov 2026): "Entity Guaranty on LLC loans" was
+        # missed on both LLC loans in the report (3 and 4) -- entirely
+        # dependent on the per-module LLM, same gap the rest of this
+        # is_llc block already closed for Articles of Organization/EIN.
+        # Guideline-grounded (data/guidelines.md's "Personal Guaranty"
+        # section): NOT required only when every member signs the Note
+        # both personally AND as a member of the entity on the mortgage;
+        # otherwise required from all borrowers, with an extra rule for
+        # any non-borrower member holding >=50% ownership. That signing
+        # arrangement isn't a signal this engine has (it's decided at
+        # closing, not on the loan file at this stage), so this is floored
+        # as a SOFT-STOP review item rather than a HARD-STOP, with the
+        # guideline's own carve-out spelled out in the reason so a reviewer
+        # can quickly confirm whether it actually applies.
+        docs.append(_doc("Entity Guaranty", "Compliance", "P2", "SOFT-STOP",
+             ["Executed by all borrowers (or, if any non-borrower member holds 50% or "
+              "greater ownership in the entity, by that member as well)",
+              "References the final terms on the loan",
+              "Not required if every member instead signs the Note personally AND as a "
+              "member of the entity on the mortgage"],
+             ["Personal Guaranty is required for LLC-vested loans unless every member "
+              "signs the Note both individually and as a member of the entity"]))
+
+    if flags.get("has_gift"):
+        # Round-4 UAT (30 Nov 2026): "Gift" missed on loans 1 and 2 --
+        # _GIFT_DOCS (above) only ever SUPPRESSES a gift-letter request the
+        # LLM happened to draft when has_gift is False; nothing ever
+        # deterministically floors one when has_gift IS True, so it was
+        # entirely dependent on the per-module LLM noticing the gift
+        # indicator on its own, which it consistently didn't. Guideline-
+        # grounded (data/guidelines.md's "Gift Documentation Requirements"
+        # + "Verifying Donor Ability and Transfer of the Gift Funds").
+        docs.append(_doc("Gift Letter", "Assets", "P1", "HARD-STOP",
+             ["Donor's name, address, phone, and relationship to borrower "
+              "(relative, spouse, or domestic partner)",
+              "Dollar amount of the gift",
+              "Donor's statement that no repayment is expected",
+              "Donor is not, and has no affiliation with, the builder, developer, real "
+              "estate agent, or any other interested party to the transaction"],
+             ["Gift funds detected in the asset documentation -- a signed gift letter is "
+              "required per NQMF guidelines"]))
+        docs.append(_doc("Gift Funds Verification", "Assets", "P1", "SOFT-STOP",
+             ["Evidence the funds are in the donor's account, or evidence of transfer "
+              "into the borrower's account (donor check + borrower deposit slip, donor "
+              "withdrawal slip + borrower deposit slip, donor check to the closing agent, "
+              "wire transfer evidence, or a settlement statement showing receipt)"],
+             ["Donor ability and transfer of gift funds must be verified per NQMF "
+              "guidelines"]))
 
     if flags.get("appraisal_different_lender"):
         docs.append(_doc("Appraisal Transfer Letter", "Property", "P1", "HARD-STOP",
@@ -1463,7 +1571,7 @@ _LARGE_DEPOSIT_DOCS = {
 }
 _GIFT_DOCS = {
     "gift", "gift letter", "gift funds", "gift letter and donor documentation",
-    "gift funds documentation",
+    "gift funds documentation", "gift funds verification",
 }
 # Verification of existing mortgage payment history — only relevant when the
 # borrower has an existing mortgage (owns other property, or is refinancing).
@@ -1578,7 +1686,8 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
         elif dt in _GIFT_DOCS and not flags["has_gift"]:
             drop = True
         elif (dt in _VOM_DOCS and not flags["has_reo"]
-              and not flags["is_refinance"]):
+              and not flags["is_refinance"]
+              and flags.get("current_residence_basis") != "own"):
             drop = True
         elif dt in _VOD_DOCS and flags["has_asset_statement"]:
             drop = True
