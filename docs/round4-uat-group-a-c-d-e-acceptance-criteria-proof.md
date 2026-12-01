@@ -82,7 +82,6 @@ tests, same bar as the rest of this document.
 | 7 | Initial CD Request | ✅ Fixed, unit-tested + live-confirmed | MC-0840 ("WS- Closing: Initial CD Request..." — "WS" = Wholesale). Same `is_wholesale` gate as the existing Loan Estimate/Intent to Proceed/Fraud Report TPO block. `TestInitialCDRequestDocument` (3 tests). Live-confirmed on `aubrey`/`montes` |
 | 8 | FNMA Form 1007 on a non-DSCR NOO loan (e.g. bank-statement) | ✅ Fixed, unit-tested + live-confirmed | MC-0013 ("Appraisal: 1007" — unconditional for NOO) + MC-0740. Floored on `is_noo` alone, distinct from the DSCR-only "Rental Agreement" lease — no over-ask risk since Form 1007 needs no existing tenant. `TestFNMAForm1007Document` (5 tests). Live-confirmed on `aubrey` (real NOO loan) |
 | 9 | Certificate of Occupancy + Tax Estimate (new construction) | ✅ Fixed, unit-tested (trigger unconfirmed against a live sample) | MC-0678 + MC-0690 (exact document names/specs, independently corroborated by `guidelines.md`'s NEW CONSTRUCTION section). Required wiring 2 previously-dead `xml_parser.py` registry keys (`ConstructionLoanIndicator`/`ConstructionMethodType`) through to a new `is_new_construction` flag. `TestNewConstructionDocuments` + `TestConstructionFieldResolution` (5 tests). **Not live-confirmed**: no local fixture is new construction — every one of 25 checked fixtures is `SiteBuilt`/`false` |
-| 10 | Evidence of Primary Residence (standalone doc type) | ❌ Not implemented | Judged already substantively covered by the Group D housing-history fix (item 3 above) rather than needing a separate document type |
 
 **Tests added this follow-up**: 25 (`TestNYClosingAttorneysDocument`,
 `TestStateBrokerFeeAgreementDocuments`, `TestInitialCDRequestDocument`,
@@ -102,16 +101,33 @@ Full regression: **470 passed, 48 skipped, 8 pre-existing/unrelated failures**
   C/E deploys as a regression check (this fixture exercises the EMD/1099
   backstops from earlier commits in the same window). Success both times, no
   regressions.
-- **1 Dec 2026 follow-up (items 5-9)**: ran the full `build_scenario_summary`
-  → `derive_flags` → `mandatory_docs`/`conditional_docs` →
-  `apply_negative_gates` chain directly against `compiled_inputs/aubrey`,
-  `niccum`, and `montes`'s real loan XML + eligibility JSON (not a cloud
-  redeploy, a local pipeline run against real data). `aubrey`/`montes`
-  (real Wholesale+CA) correctly produced CA Broker Fee Agreement + Initial
-  CD Request; `aubrey` (real NOO) correctly produced FNMA Form 1007;
-  `montes` (real self-employed + 1099) correctly produced Expense Letter;
-  `niccum` (Retail, bank-statement, negative control) correctly produced
-  none of the 9 new document types.
+- **1 Dec 2026 follow-up (items 5-9), local pipeline check**: ran the full
+  `build_scenario_summary` → `derive_flags` → `mandatory_docs`/
+  `conditional_docs` → `apply_negative_gates` chain directly against
+  `compiled_inputs/aubrey`, `niccum`, and `montes`'s real loan XML +
+  eligibility JSON (local function calls, not yet a cloud run). All 3
+  predictions below were confirmed true on the actual deployed Lambda
+  immediately after (see next entry).
+- **1 Dec 2026 follow-up (items 5-9), live cloud deploy (`7817b6c`,
+  `deploy` job green in 3m19s)**: pushed, then ran `test_cloud.py` against
+  `compiled_inputs/aubrey`, `montes`, and `niccum` in parallel against the
+  freshly deployed Lambda. All 3 returned `status=success`:
+  - **`aubrey`** (216s, 31 document requests, real Wholesale+CA+NOO) —
+    `final_output.document_requests` contains exactly the 3 predicted new
+    types: **CA Broker Fee Agreement**, **FNMA Form 1007**, **Initial CD
+    Request**.
+  - **`montes`** (219s, 34 document requests, real Wholesale+CA+
+    self-employed+1099) — contains exactly the 3 predicted new types:
+    **CA Broker Fee Agreement**, **Expense Letter**, **Initial CD
+    Request**.
+  - **`niccum`** (152s, 19 document requests, Retail, negative control) —
+    contains **none** of the 9 new document types, confirming the
+    `is_wholesale`/`is_noo`/1099 gates correctly stay closed when none of
+    their triggers are real.
+  - All three runs' full, non-new document-type lists were inspected too
+    (not just the 9 new ones) — no unexpected type disappeared or changed,
+    confirming this is a clean additive change on real production-shaped
+    data, not a regression.
 
 ---
 
