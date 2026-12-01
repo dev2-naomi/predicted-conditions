@@ -51,6 +51,8 @@ from tools.merger_tools import (
     _rerank_emd_matches_by_amount,
     _fields_contain_amount,
     _coerce_amount,
+    _apply_1099_owner_backstop,
+    _extract_1099_payer_name,
 )
 from tools.shared.manifest_parser import CATEGORY_ID_TO_DOC_TYPE
 from tools.shared.xml_parser import parse_mismo_xml, xml_to_loan_profile
@@ -663,3 +665,162 @@ class TestEarnestMoneyAmountWiredIntoScenarioSummary:
         )
         ss = cmd.update["scenario_summary"]
         assert ss["numbers"]["earnest_money_amount"] is None
+
+
+# ---------------------------------------------------------------------------
+# Group 7: Form 1099-NEC business-ownership eligibility backstop
+#
+# Found via a live e2e run against the deployed EMD fix (compiled_inputs/
+# montes): the same self-contradiction pattern as the EMD bug, this time on
+# Form 1099-NEC's two business-ownership eligibility specs -- the LLM
+# marked both "satisfied" while its own reason said ownership "cannot be
+# independently determined from the form" / "is a program-level
+# determination made upstream", even though the loan file's own
+# self_employed flag for the exact same payer name WAS available in
+# reference_context.loan_facts.income_sources_on_application the whole
+# time. See _apply_1099_owner_backstop's module comment in merger_tools.py.
+# ---------------------------------------------------------------------------
+
+_1099_OWNER_SPECS = [
+    "1099 income documentation is limited to individual borrowers being "
+    "paid via a 1099 who are not the business owner of the entity "
+    "issuing the 1099",
+    "Self-employed borrowers who are business owners paying their own "
+    "earnings via a 1099 are not eligible to use this income "
+    "documentation type",
+]
+_1099_UNRELATED_SPEC = "Must match the income source and amount reported on the loan application"
+
+
+class TestExtract1099PayerName:
+    def test_nested_payer_dict_shape(self):
+        """Confirmed real shape: compiled_inputs/montes manifest.json,
+        category_id 2103 'Form 1099-NEC' -> metadata.payer.name."""
+        fields = {"payer": {"name": "ASTRYA GLOBAL"}, "nonemployeeCompensation": 444639.2}
+        assert _extract_1099_payer_name(fields) == "ASTRYA GLOBAL"
+
+    def test_flat_payer_name_variant(self):
+        assert _extract_1099_payer_name({"payerName": "Acme Corp"}) == "Acme Corp"
+
+    def test_list_of_documents_returns_first_hit(self):
+        fields = [{"foo": "bar"}, {"payer": {"name": "Acme Corp"}}]
+        assert _extract_1099_payer_name(fields) == "Acme Corp"
+
+    def test_no_payer_field_returns_none(self):
+        assert _extract_1099_payer_name({"nonemployeeCompensation": 1000}) is None
+
+    def test_non_dict_non_list_returns_none(self):
+        assert _extract_1099_payer_name(None) is None
+        assert _extract_1099_payer_name("not a dict") is None
+
+
+class Test1099OwnerBackstop:
+    def _satisfied(self, specs=_1099_OWNER_SPECS + [_1099_UNRELATED_SPEC]):
+        return [{"specification": s, "reason": "llm reason"} for s in specs]
+
+    def test_reverts_both_ownership_specs_when_payer_matches_self_employed_source(self):
+        """Exact montes shape: payer 'ASTRYA GLOBAL' matches a loan-file
+        income source flagged self_employed=True under 'Astrya Global'
+        (case-insensitive) -- both ownership specs must be reverted, the
+        unrelated spec must be left alone."""
+        satisfied = self._satisfied()
+        all_fields = [{"payer": {"name": "ASTRYA GLOBAL"}}]
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Astrya Global", "self_employed": True, "monthly_amount": 33347.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Form 1099-NEC", _1099_OWNER_SPECS + [_1099_UNRELATED_SPEC],
+            satisfied, all_fields, loan_facts,
+        )
+        remaining = {s["specification"] for s in satisfied}
+        assert remaining == {_1099_UNRELATED_SPEC}
+
+    def test_leaves_verdict_untouched_when_no_self_employed_income_sources(self):
+        satisfied = self._satisfied()
+        all_fields = [{"payer": {"name": "ASTRYA GLOBAL"}}]
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Some Other Employer", "self_employed": False, "monthly_amount": 5000.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Form 1099-NEC", _1099_OWNER_SPECS + [_1099_UNRELATED_SPEC],
+            satisfied, all_fields, loan_facts,
+        )
+        assert len(satisfied) == 3
+
+    def test_leaves_verdict_untouched_when_payer_name_does_not_match(self):
+        """Self-employed income source exists, but under a DIFFERENT
+        employer name than the 1099's payer -- must not guess a match."""
+        satisfied = self._satisfied()
+        all_fields = [{"payer": {"name": "Totally Different LLC"}}]
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Astrya Global", "self_employed": True, "monthly_amount": 33347.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Form 1099-NEC", _1099_OWNER_SPECS + [_1099_UNRELATED_SPEC],
+            satisfied, all_fields, loan_facts,
+        )
+        assert len(satisfied) == 3
+
+    def test_leaves_verdict_untouched_when_payer_name_not_extracted(self):
+        satisfied = self._satisfied()
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Astrya Global", "self_employed": True, "monthly_amount": 33347.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Form 1099-NEC", _1099_OWNER_SPECS + [_1099_UNRELATED_SPEC],
+            satisfied, [{"nonemployeeCompensation": 1000}], loan_facts,
+        )
+        assert len(satisfied) == 3
+
+    def test_does_not_add_a_satisfied_verdict_on_its_own(self):
+        """This backstop is one-directional: it can only REMOVE a false
+        'satisfied' verdict, never ADD one -- ownership can't be
+        deterministically CONFIRMED absent a match, only contradicted."""
+        satisfied = []
+        all_fields = [{"payer": {"name": "Totally Different LLC"}}]
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Totally Different LLC", "self_employed": True, "monthly_amount": 10000.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Form 1099-NEC", _1099_OWNER_SPECS, satisfied, all_fields, loan_facts,
+        )
+        assert satisfied == []
+
+    def test_non_1099_doc_type_untouched(self):
+        satisfied = self._satisfied()
+        all_fields = [{"payer": {"name": "ASTRYA GLOBAL"}}]
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Astrya Global", "self_employed": True, "monthly_amount": 33347.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Bank Statement", _1099_OWNER_SPECS + [_1099_UNRELATED_SPEC],
+            satisfied, all_fields, loan_facts,
+        )
+        assert len(satisfied) == 3
+
+    def test_unrelated_specs_on_1099_are_unaffected(self):
+        """A 1099 request whose specs don't include either ownership spec
+        at all must be a complete no-op."""
+        satisfied = [{"specification": _1099_UNRELATED_SPEC, "reason": "llm reason"}]
+        all_fields = [{"payer": {"name": "ASTRYA GLOBAL"}}]
+        loan_facts = {
+            "income_sources_on_application": [
+                {"employer": "Astrya Global", "self_employed": True, "monthly_amount": 33347.0},
+            ],
+        }
+        _apply_1099_owner_backstop(
+            "Form 1099-NEC", [_1099_UNRELATED_SPEC], satisfied, all_fields, loan_facts,
+        )
+        assert len(satisfied) == 1

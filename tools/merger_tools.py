@@ -4336,6 +4336,133 @@ def _apply_emd_amount_backstop(
             satisfied_specs.remove(already)
 
 
+# ---------------------------------------------------------------------------
+# Deterministic backstop for Form 1099-NEC's business-ownership eligibility
+# specs
+# ---------------------------------------------------------------------------
+#
+# Live e2e against the deployed EMD fix (30 Nov 2026, compiled_inputs/montes)
+# surfaced a second instance of the exact same self-contradiction pattern as
+# the EMD bug, this time on Form 1099-NEC: the LLM marked both of the
+# following specs "satisfied" while its OWN stated reason said the opposite
+# of "satisfied" —
+#   "1099 income documentation is limited to individual borrowers being
+#    paid via a 1099 who are not the business owner of the entity issuing
+#    the 1099"
+#   "Self-employed borrowers who are business owners paying their own
+#    earnings via a 1099 are not eligible to use this income documentation
+#    type"
+# — reasoning given: "...ownership of the issuing entity is a program-level
+# determination made upstream" / "...cannot be independently determined
+# from the form." Confirmed this IS independently determinable: the loan
+# file's CURRENT_INCOME_ITEM/EMPLOYER data already carries a per-source
+# EmploymentBorrowerSelfEmployedIndicator flag (see
+# tools/shared/xml_parser.py's _extract_income_sources(), wired into
+# loan_facts["income_sources_on_application"] by _build_reference_context
+# above), and montes' own loan file has self_employed=true for "Astrya
+# Global" — the exact same name as the 1099's own payer field (confirmed
+# against the real manifest: metadata.payer.name="ASTRYA GLOBAL",
+# category_id 2103). When the 1099's payer name matches a self-employed
+# income source by name, the borrower owns/self-employs through that same
+# entity, which is precisely the condition both specs above say makes this
+# income documentation type ineligible — so any "satisfied" verdict on them
+# is reverted, the same REMOVE-capable pattern as _apply_emd_amount_backstop
+# above. Deliberately narrow and one-directional: this never marks these
+# specs satisfied on its own (ownership can't be deterministically
+# CONFIRMED absent a match — only contradicted), and only reverts when a
+# same-name self-employed income source genuinely exists; everything else
+# (no name match, no self-employed income sources at all, payer name not
+# extracted) is left to the LLM's own read, exactly as before this backstop
+# existed.
+_1099_OWNERSHIP_SPEC_RE = re.compile(
+    r"business owner of the entity issuing the 1099|business owners paying their own earnings via a 1099",
+    re.IGNORECASE,
+)
+
+
+def _extract_1099_payer_name(fields: Any) -> str | None:
+    """Best-effort payer-name extraction from a Form 1099-NEC's extracted
+    fields. Confirmed shape (compiled_inputs/montes manifest.json, category_id
+    2103 "Form 1099-NEC"): metadata.payer.name = "ASTRYA GLOBAL" (nested
+    dict, preserved as-is by manifest_parser.py's _extract_entity_fields).
+    Also tries flatter payerName/payer_name variants in case a different
+    extraction run uses a different shape — same "best-effort against
+    plausible shapes" convention used elsewhere in this module (e.g.
+    _fields_contain_amount above)."""
+    if isinstance(fields, list):
+        for item in fields:
+            name = _extract_1099_payer_name(item)
+            if name:
+                return name
+        return None
+    if not isinstance(fields, dict):
+        return None
+    payer = fields.get("payer")
+    if isinstance(payer, dict):
+        name = payer.get("name") or payer.get("Name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    for key in ("payerName", "payer_name", "payer_name_text"):
+        val = fields.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _apply_1099_owner_backstop(
+    doc_type: str,
+    specifications: list[Any],
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+    loan_facts: dict,
+) -> None:
+    """Deterministically revert a false "satisfied" verdict on Form
+    1099-NEC's two business-ownership eligibility specs when the 1099's own
+    payer name matches a self-employed income source on the loan
+    application — see module comment above. Mutates satisfied_specs in
+    place. No-op (leaves the LLM's verdict untouched either way) whenever
+    there isn't a real name match to act on.
+    """
+    if _canonical_doc_type(doc_type) != "1099":
+        return
+
+    matching_specs = [
+        spec for spec in _as_list(specifications)
+        if _1099_OWNERSHIP_SPEC_RE.search(_spec_text(spec))
+    ]
+    if not matching_specs:
+        return
+
+    payer_name = None
+    for fields in all_fields:
+        payer_name = _extract_1099_payer_name(fields)
+        if payer_name:
+            break
+    if not payer_name:
+        return
+    payer_norm = _norm_text(payer_name)
+    if not payer_norm:
+        return
+
+    income_sources = loan_facts.get("income_sources_on_application") or []
+    self_employed_match = False
+    for src in income_sources:
+        if not isinstance(src, dict) or not src.get("self_employed"):
+            continue
+        employer = src.get("employer")
+        if isinstance(employer, str) and _norm_text(employer) == payer_norm:
+            self_employed_match = True
+            break
+    if not self_employed_match:
+        return
+
+    for spec in matching_specs:
+        text = _spec_text(spec)
+        already = next((s for s in satisfied_specs if s.get("specification") == text), None)
+        if already is not None:
+            satisfied_specs.remove(already)
+
+
 def _is_account_holder_name_spec(text: str) -> bool:
     """True for specs asking the statement to show the account in the
     borrower's own name/ownership (vs. the business's name), regardless of
@@ -5180,6 +5307,14 @@ def run_satisfaction_pass(
         # to both confirm AND revert a false-positive LLM verdict (ticket
         # SBIQ-4276/4277, round-4 UAT false-pass finding).
         _apply_emd_amount_backstop(
+            doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
+            reference_context.get("loan_facts", {}) or {},
+        )
+        # Deterministic backstop for Form 1099-NEC's business-ownership
+        # eligibility specs — see _apply_1099_owner_backstop for why this
+        # also needs REMOVE capability (same self-contradiction pattern as
+        # the EMD backstop above, found via live e2e against montes).
+        _apply_1099_owner_backstop(
             doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
             reference_context.get("loan_facts", {}) or {},
         )
