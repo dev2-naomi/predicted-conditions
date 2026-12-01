@@ -203,6 +203,19 @@ def derive_flags(ss: dict) -> dict:
     is_retail = channel_raw == "retail"
     is_correspondent = "correspondent" in channel_raw
 
+    # Round-4 UAT (30 Nov 2026) dig-more items 5 and 9. property_state is
+    # already a real, confirmed field (tools/shared/xml_parser.py's
+    # "property_state" -> scenario_tools.py's summary["property"]["state"]
+    # -- confirmed real values across all local fixtures: CA, TN, NJ, NY,
+    # VA, IL). is_new_construction is new this round -- see
+    # xml_parser.py's xml_to_loan_profile for what's confirmed/unconfirmed
+    # about it (field names/values are real; no local fixture is actually
+    # new construction, so the heuristic itself is unverified against a
+    # true positive).
+    prop = ss.get("property") or {}
+    property_state = str(prop.get("state") or "").strip().upper() or None
+    is_new_construction = bool(prop.get("is_new_construction") is True)
+
     # "any" (not "all") variant of the full_doc bucket check — needed so W2/
     # Paystub/VOE guideline canonicalization still applies on a mixed-income
     # multi-borrower loan (e.g. one wage-earning co-borrower + one
@@ -251,6 +264,8 @@ def derive_flags(ss: dict) -> dict:
         "is_wholesale": is_wholesale,
         "is_retail": is_retail,
         "is_correspondent": is_correspondent,
+        "property_state": property_state,
+        "is_new_construction": is_new_construction,
         # Ticket 4278: "W-2 or 1099 tax transcripts: when wage income is
         # used to qualify" / "DSCR loan, no wage income -> no tax
         # transcripts". Reuses the same income_doc_type bucket the rest of
@@ -1261,6 +1276,28 @@ def conditional_docs(flags: dict) -> list[dict]:
         docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
              ["Tenant verification and monthly rent confirmed", "Payment history if available"],
              ["Rental income verification required for investment properties"]))
+        # Round-4 UAT (30 Nov 2026) dig-more item 8: "FNMA Form 1007" was
+        # missing on a non-DSCR NOO loan (Flex Select, 12-month business
+        # bank-statement income) -- this pipeline previously only ever
+        # floored Form 1007/1025 as ALTERNATIVE evidence for the DSCR
+        # block's own "Rental Agreement" entry below, never as its own
+        # document_request. Guideline-grounded, confirmed via two
+        # independent real data sources: data/conditions_masterlist.json's
+        # MC-0013 ("Appraisal: 1007" -- "For non-owner occupied
+        # transactions, provide Form 1007 Comparative Rent Analysis") and
+        # MC-0740 ("Property: NOO" -- same requirement, with a signed
+        # rent-intent letter as the fallback when rental income isn't
+        # actually being used to qualify). Floored unconditionally on
+        # is_noo (matching MC-0013's literal unconditional wording) --
+        # distinct from "Rental Agreement" (a lease, which requires an
+        # existing tenant and is already correctly NOT over-asked per the
+        # fix below); Form 1007 is the appraiser's own market-rent form
+        # and carries no equivalent "no tenant yet" false-ask risk.
+        docs.append(_doc("FNMA Form 1007", "Property", "P2", "SOFT-STOP",
+             ["Single Family Comparable Rent Schedule completed by the appraiser",
+              "Market rent opinion for the subject property"],
+             ["Non-owner-occupied transactions require Form 1007 (or 1025 for 2-4 "
+              "units) to establish the subject property's market rent"]))
         # "Rental Agreement" (the lease) used to be injected here
         # unconditionally for EVERY non-owner-occupied loan, regardless of
         # how the loan actually qualifies. Round-4 UAT (30 Nov 2026) found
@@ -1435,6 +1472,60 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Third-party fraud/identity-verification report covering the subject "
               "transaction and all borrowers", "No unresolved high-severity alerts"],
              ["TPO-originated loans require a fraud report on file before approval"]))
+        # Round-4 UAT (30 Nov 2026) dig-more item 7: "Initial CD Request"
+        # missing, same TPO-gated family as the 3 disclosures above.
+        # Guideline-grounded: data/conditions_masterlist.json's MC-0840
+        # ("WS- Closing: Initial CD Request- TO BE COMPLETED BY BROKER" --
+        # "WS" = Wholesale -- "Upload completed ICD Request Form or DSCR -
+        # ICD Waiver Request along with most recent prelim CD from title
+        # company and all applicable invoices", documents: "ICD
+        # Request/Waiver & Invoices"). Distinct document name from Title
+        # Invoice's existing "Matches fees disclosed on the Closing
+        # Disclosure/Loan Estimate" spec text -- no duplicate-name risk.
+        docs.append(_doc("Initial CD Request", "Compliance", "P2", "SOFT-STOP",
+             ["Completed ICD Request Form (or DSCR ICD Waiver Request)",
+              "Most recent preliminary Closing Disclosure from the title company",
+              "All applicable third-party invoices (appraisal, credit, etc.)"],
+             ["TPO/Wholesale transactions require the broker to submit an Initial CD "
+              "Request package before the Closing Disclosure can be issued"]))
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 5: "Broker fee agreement /
+    # NY closing attorneys" missed. Two separate, independently-confirmed
+    # triggers (not guessed) -- data/conditions_masterlist.json's MC-0586/
+    # MC-0627/MC-0628/MC-0629 plus data/doctype_masterlist.json's full
+    # state-by-state broker/attorney-disclosure matrix:
+    #
+    # 1. NY Closing Attorneys is purely state-triggered, NOT
+    #    channel-gated -- New York requires attorney-supervised closings
+    #    on every loan regardless of broker/wholesale/retail channel (MC-
+    #    0586's own description names an attorney-approval process with
+    #    no channel mention at all).
+    # 2. State Broker Fee/Brokerage Agreements inherently require a
+    #    broker, i.e. is_wholesale (same reasoning already used for the
+    #    Loan Estimate/Intent to Proceed/Fraud Report TPO gate above).
+    #    Scoped to the states with real local fixture confirmation of the
+    #    property_state field itself (CA, NJ, IL) rather than guessing at
+    #    the other ~20 states doctype_masterlist.json also lists --
+    #    expanding this list is a confirmed-data question, not a code
+    #    change (see the round-4 acceptance-criteria doc).
+    if flags["property_state"] == "NY":
+        docs.append(_doc("NY Closing Attorneys", "Legal", "P1", "HARD-STOP",
+             ["Attorney is on the lender's approved NY Closing Attorney list, or a "
+              "completed NY Attorney Approval Form plus the attorney's E&O policy and "
+              "wiring instructions were submitted for an attorney not yet on that list"],
+             ["New York requires an approved attorney to close Non-QM loans"]))
+    if flags["is_wholesale"] and flags["property_state"] in ("CA", "NJ", "IL"):
+        _state_broker_doc_names = {
+            "CA": "CA Broker Fee Agreement",
+            "NJ": "New Jersey Mortgage Broker Service Agreement Disclosure",
+            "IL": "IL Broker Fee Agreement",
+        }
+        _broker_state = flags["property_state"]
+        docs.append(_doc(_state_broker_doc_names[_broker_state], "Compliance", "P2", "SOFT-STOP",
+             ["Fully executed by the borrower and the broker",
+              "States the exact broker compensation/fee amount for this transaction"],
+             [f"{_broker_state} requires a fully executed broker fee/compensation "
+              "agreement disclosure on wholesale-originated loans"]))
 
     if flags["has_wage_or_1099_income"]:
         docs.append(_doc("W-2 or 1099 Tax Transcripts", "Income", "P1", "HARD-STOP",
@@ -1442,6 +1533,63 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Transcript income matches the W-2/1099 used to qualify"],
              ["Wage/1099-qualified income must be cross-checked against the borrower's own "
               "IRS tax transcripts"]))
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 6: "Alt Doc Expense Letter"
+    # missing on a self-employed borrower whose income is 1099. Guideline-
+    # grounded: data/guidelines.md's IRS FORM 1099 (ALT DOC) section --
+    # "A 10% automatic expense ratio will apply when the 1099 is paid to
+    # the borrower individually. In the event the 1099 is paid to the
+    # borrower's business, the loan may be considered, however an Expense
+    # Letter from the borrower's CPA/EA/PTIN licensed tax preparer is
+    # required." income_doc_type == "1099" is only set when EVERY income
+    # label is 1099 (derive_flags above), and is_self_employed_borrower
+    # is sourced from the SAME application-level signal
+    # (EmploymentBorrowerSelfEmployedIndicator on that 1099 income
+    # source's own employer record -- see xml_parser.py's
+    # _extract_income_sources) that already backs the existing
+    # _apply_1099_owner_backstop business-name-match logic in
+    # merger_tools.py -- i.e. "self-employed AND 1099-qualified" IS the
+    # "1099 paid to the borrower's own business" case, not a guess at a
+    # separate undiscovered field.
+    if flags["is_self_employed_borrower"] and flags["income_doc_type"] == "1099":
+        docs.append(_doc("Expense Letter", "Income", "P1", "HARD-STOP",
+             ["Prepared and signed by the borrower's CPA, EA, or PTIN-licensed tax "
+              "preparer", "States the expense ratio used to determine qualifying income "
+              "from the 1099 paid to the borrower's business"],
+             ["1099 income paid to the borrower's own business requires an Expense "
+              "Letter to determine qualifying income, per NQMF Alt Doc guidelines"]))
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 9: "Certificate of
+    # Occupancy / Tax Estimate" for new construction. Guideline-grounded,
+    # confirmed via TWO independent real data sources: data/guidelines.md's
+    # NEW CONSTRUCTION section ("Certificate of Occupancy, when required
+    # per municipality"; "Taxes must be based on the improved value...
+    # use 1.5% of the purchase price or the documented tax rate") and
+    # data/conditions_masterlist.json's MC-0678 ("New Construction:
+    # Certificate of Occupancy Required.") and MC-0690 ("New Construction:
+    # Tax Estimate" -- "Provide a copy of the tax bill and an estimate
+    # from the county or other acceptable source showing the estimated
+    # taxes of the improved property", documents: "Title: New
+    # Construction Property Estimator"). The document names/specs are
+    # confirmed from real guideline/condition text; the is_new_construction
+    # TRIGGER itself is not live-verified against a real sample -- no
+    # local fixture is new construction (see xml_parser.py's module
+    # comment). Certificate of Occupancy kept SOFT-STOP (the guideline's
+    # own "when required per municipality" caveat means it may genuinely
+    # not apply on every new-construction loan).
+    if flags["is_new_construction"]:
+        docs.append(_doc("Certificate of Occupancy", "Property", "P2", "SOFT-STOP",
+             ["Issued by the municipality, when required by the municipality",
+              "Confirms the improved property passed final inspection"],
+             ["New construction properties require a Certificate of Occupancy when "
+              "the municipality requires one"]))
+        docs.append(_doc("Tax Estimate", "Property", "P1", "HARD-STOP",
+             ["Copy of the tax bill", "Estimate from the county (or other acceptable "
+              "source) of the taxes on the improved property"],
+             ["New construction properties have no assessed tax history yet -- "
+              "qualifying taxes must be based on the improved value via a documented "
+              "estimate (guideline default: 1.5% of the purchase price if no estimate "
+              "is available)"]))
 
     if flags["is_llc"]:
         # Operating Or Partnership Agreement is already handled separately

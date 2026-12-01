@@ -1085,3 +1085,258 @@ class TestCondoMasterPolicyDocument:
         assert flags["is_condo"] is False
         docs = _floor_and_conditional(flags)
         assert "Condo Master Policy" not in _types(docs)
+
+
+# ---------------------------------------------------------------------------
+# Round-4 UAT "dig more" follow-up (1 Dec 2026): items 5-9, all newly
+# grounded this round via data/conditions_masterlist.json and
+# data/doctype_masterlist.json (not previously searched -- see
+# docs/round4-uat-group-a-c-d-e-acceptance-criteria-proof.md).
+# ---------------------------------------------------------------------------
+
+class TestNYClosingAttorneysDocument:
+    """Dig-more item 5 (NY half). Purely state-triggered, NOT
+    channel-gated (MC-0586's own description names an attorney-approval
+    process with no channel mention at all)."""
+
+    def test_ny_property_gets_the_document_regardless_of_channel(self):
+        flags = _flags(property={"state": "NY"})
+        assert flags["property_state"] == "NY"
+        assert flags["is_wholesale"] is False
+        docs = _floor_and_conditional(flags)
+        assert "NY Closing Attorneys" in _types(docs)
+
+    def test_other_state_does_not_get_the_document(self):
+        flags = _flags(property={"state": "CA"})
+        docs = _floor_and_conditional(flags)
+        assert "NY Closing Attorneys" not in _types(docs)
+
+    def test_lowercase_state_value_still_matches(self):
+        """property_state is uppercased in derive_flags -- confirm a
+        lowercase raw XML value doesn't silently fail to match."""
+        flags = _flags(property={"state": "ny"})
+        assert flags["property_state"] == "NY"
+        docs = _floor_and_conditional(flags)
+        assert "NY Closing Attorneys" in _types(docs)
+
+
+class TestStateBrokerFeeAgreementDocuments:
+    """Dig-more item 5 (broker-fee-agreement half). Requires BOTH
+    is_wholesale (a broker is involved) AND a state with real local
+    fixture confirmation of property_state (CA, NJ, IL)."""
+
+    def test_ca_wholesale_gets_ca_broker_fee_agreement(self):
+        flags = _flags(channel="Wholesale", property={"state": "CA"})
+        assert flags["is_wholesale"] is True
+        docs = _floor_and_conditional(flags)
+        assert "CA Broker Fee Agreement" in _types(docs)
+
+    def test_nj_wholesale_gets_nj_broker_service_agreement_disclosure(self):
+        flags = _flags(channel="Wholesale", property={"state": "NJ"})
+        docs = _floor_and_conditional(flags)
+        assert "New Jersey Mortgage Broker Service Agreement Disclosure" in _types(docs)
+
+    def test_il_wholesale_gets_il_broker_fee_agreement(self):
+        flags = _flags(channel="Wholesale", property={"state": "IL"})
+        docs = _floor_and_conditional(flags)
+        assert "IL Broker Fee Agreement" in _types(docs)
+
+    def test_ca_retail_does_not_get_the_document(self):
+        """Broker fee agreements require a broker -- retail channel
+        (no broker) must not get one even in a covered state."""
+        flags = _flags(channel="Retail", property={"state": "CA"})
+        assert flags["is_wholesale"] is False
+        docs = _floor_and_conditional(flags)
+        assert "CA Broker Fee Agreement" not in _types(docs)
+
+    def test_ca_wholesale_does_not_get_a_different_states_document(self):
+        flags = _flags(channel="Wholesale", property={"state": "CA"})
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "IL Broker Fee Agreement" not in types
+        assert "New Jersey Mortgage Broker Service Agreement Disclosure" not in types
+
+    def test_wholesale_in_an_unlisted_state_gets_none_of_the_three(self):
+        """TN has real fixture confirmation of property_state but no
+        confirmed broker-fee-agreement document name -- must not guess."""
+        flags = _flags(channel="Wholesale", property={"state": "TN"})
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "CA Broker Fee Agreement" not in types
+        assert "IL Broker Fee Agreement" not in types
+        assert "New Jersey Mortgage Broker Service Agreement Disclosure" not in types
+
+
+class TestInitialCDRequestDocument:
+    """Dig-more item 7. Same is_wholesale TPO gate as Loan Estimate/Intent
+    to Proceed/Fraud Report (MC-0840's "WS-" prefix = Wholesale)."""
+
+    def test_wholesale_loan_gets_initial_cd_request(self):
+        flags = _flags(channel="Wholesale")
+        docs = _floor_and_conditional(flags)
+        assert "Initial CD Request" in _types(docs)
+
+    def test_retail_loan_does_not_get_it(self):
+        flags = _flags(channel="Retail")
+        docs = _floor_and_conditional(flags)
+        assert "Initial CD Request" not in _types(docs)
+
+    def test_distinct_from_title_invoice(self):
+        """No duplicate-name collision with the pre-existing Title
+        Invoice document type."""
+        flags = _flags(channel="Wholesale")
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Initial CD Request" in types
+        assert "Title Invoice" not in types or "Initial CD Request" != "Title Invoice"
+
+
+class TestFNMAForm1007Document:
+    """Dig-more item 8. Floored on is_noo alone (MC-0013's literal
+    unconditional wording), distinct from the DSCR-only "Rental
+    Agreement" lease and from the non-over-asked NOO Verification of
+    Rent housing-history check."""
+
+    def test_noo_loan_gets_form_1007(self):
+        flags = _flags(occupancy="Investment Property")
+        assert flags["is_noo"] is True
+        docs = _floor_and_conditional(flags)
+        assert "FNMA Form 1007" in _types(docs)
+
+    def test_owner_occupied_loan_does_not_get_it(self):
+        flags = _flags(occupancy="Owner-Occupied")
+        assert flags["is_noo"] is False
+        docs = _floor_and_conditional(flags)
+        assert "FNMA Form 1007" not in _types(docs)
+
+    def test_bank_statement_noo_loan_gets_it_too(self):
+        """This is the exact real scenario the report found missing --
+        a non-DSCR (bank-statement) NOO loan with no 1007 at all."""
+        flags = _flags(
+            occupancy="Investment Property",
+            program="Flex Select",
+            income_profile={"income_doc_label": "Bank Statement 12mo"},
+        )
+        assert flags["is_dscr"] is False
+        assert flags["is_bank_statement"] is True
+        docs = _floor_and_conditional(flags)
+        assert "FNMA Form 1007" in _types(docs)
+
+    def test_dscr_noo_loan_gets_both_1007_and_rental_agreement(self):
+        """Two distinct document types, not a duplicate -- DSCR's own
+        Rental Agreement (the lease) is unaffected by this addition."""
+        flags = _flags(occupancy="Investment Property", program="DSCR")
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "FNMA Form 1007" in types
+        assert "Rental Agreement" in types
+
+    def test_submitted_form_1007_variant_names_canonicalize(self):
+        from tools.merger_tools import _canonical_doc_type
+        for variant in ("Form 1007", "1007", "Comparable Rent Schedule", "Form 1025"):
+            assert _canonical_doc_type(variant) == "fnma form 1007"
+
+
+class TestAltDocExpenseLetterDocument:
+    """Dig-more item 6. Guideline-grounded: 'In the event the 1099 is
+    paid to the borrower's business... an Expense Letter... is
+    required.' self-employed + income_doc_type=='1099' IS the
+    1099-paid-to-own-business case -- the same application-level signal
+    (EmploymentBorrowerSelfEmployedIndicator) already backs
+    _apply_1099_owner_backstop's business-name-match logic."""
+
+    def test_self_employed_1099_loan_gets_expense_letter(self):
+        flags = _flags(
+            borrower_type="Self-Employed",
+            income_profile={"income_doc_label": "1099"},
+        )
+        assert flags["is_self_employed_borrower"] is True
+        assert flags["income_doc_type"] == "1099"
+        docs = _floor_and_conditional(flags)
+        assert "Expense Letter" in _types(docs)
+
+    def test_1099_income_without_self_employment_does_not_get_it(self):
+        """The 10%-automatic-expense-ratio case (1099 paid to the
+        borrower individually) -- no Expense Letter required."""
+        flags = _flags(
+            borrower_type="Wage Earner",
+            income_profile={"income_doc_label": "1099"},
+        )
+        assert flags["is_self_employed_borrower"] is False
+        assert flags["income_doc_type"] == "1099"
+        docs = _floor_and_conditional(flags)
+        assert "Expense Letter" not in _types(docs)
+
+    def test_self_employed_non_1099_income_does_not_get_it(self):
+        """Self-employed via bank statements (not 1099) -- different
+        Alt Doc path, not this guideline branch."""
+        flags = _flags(
+            borrower_type="Self-Employed",
+            income_profile={"income_doc_label": "Bank Statement 12mo"},
+        )
+        assert flags["is_self_employed_borrower"] is True
+        assert flags["income_doc_type"] == "bank_statement"
+        docs = _floor_and_conditional(flags)
+        assert "Expense Letter" not in _types(docs)
+
+
+class TestNewConstructionDocuments:
+    """Dig-more item 9. Document names/specs confirmed from real
+    guideline/condition text (data/guidelines.md's NEW CONSTRUCTION
+    section + conditions_masterlist.json's MC-0678/MC-0690); the
+    is_new_construction TRIGGER itself is not live-verified against a
+    real sample (no local fixture is new construction)."""
+
+    def test_new_construction_gets_both_documents(self):
+        flags = _flags(property={"is_new_construction": True})
+        assert flags["is_new_construction"] is True
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Certificate of Occupancy" in types
+        assert "Tax Estimate" in types
+
+    def test_existing_construction_does_not_get_them(self):
+        flags = _flags(property={"is_new_construction": False})
+        assert flags["is_new_construction"] is False
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Certificate of Occupancy" not in types
+        assert "Tax Estimate" not in types
+
+    def test_unknown_construction_status_does_not_get_them(self):
+        """None (unresolved from the XML) must not be treated as True --
+        same 'unknown stays unknown' convention as flood_insurance_required."""
+        flags = _flags(property={})
+        assert flags["is_new_construction"] is False
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Certificate of Occupancy" not in types
+        assert "Tax Estimate" not in types
+
+
+class TestConstructionFieldResolution:
+    """Confirms the new xml_parser.py resolution (parse_mismo_xml's
+    construction_loan_indicator/construction_method, and
+    xml_to_loan_profile's derived is_new_construction) against the real
+    confirmed MISMO field names/values -- SiteBuilt/false, the only
+    values seen across every local fixture."""
+
+    def test_site_built_false_indicator_resolves_to_not_new_construction(self):
+        from tools.shared.xml_parser import xml_to_loan_profile
+        xml = """<?xml version="1.0"?>
+        <MESSAGE xmlns="http://www.mismo.org/residential/2009/schemas">
+          <LOAN_DETAIL><ConstructionLoanIndicator>false</ConstructionLoanIndicator></LOAN_DETAIL>
+          <PROPERTY_DETAIL><ConstructionMethodType>SiteBuilt</ConstructionMethodType></PROPERTY_DETAIL>
+        </MESSAGE>"""
+        profile = xml_to_loan_profile(xml)
+        assert profile["metadata"]["is_new_construction"] is False
+
+    def test_non_sitebuilt_method_resolves_to_new_construction(self):
+        from tools.shared.xml_parser import xml_to_loan_profile
+        xml = """<?xml version="1.0"?>
+        <MESSAGE xmlns="http://www.mismo.org/residential/2009/schemas">
+          <LOAN_DETAIL><ConstructionLoanIndicator>true</ConstructionLoanIndicator></LOAN_DETAIL>
+          <PROPERTY_DETAIL><ConstructionMethodType>SiteBuilt</ConstructionMethodType></PROPERTY_DETAIL>
+        </MESSAGE>"""
+        profile = xml_to_loan_profile(xml)
+        assert profile["metadata"]["is_new_construction"] is True

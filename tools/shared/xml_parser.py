@@ -1110,6 +1110,21 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
     special_flood_hazard = _resolve_bool(sections, "special_flood_hazard")
     flood_insurance_required = _resolve_bool(sections, "flood_insurance_required")
 
+    # Round-4 UAT (30 Nov 2026) dig-more item 9 (Certificate of
+    # Occupancy / Tax Estimate for new construction): these two resolver
+    # keys (CONSTRUCTION_LOAN_INDICATOR / ConstructionMethodType) already
+    # existed in the registry but were never actually called here -- dead
+    # code, confirmed via a real 4-fixture check that every one of them
+    # resolves to ConstructionMethodType="SiteBuilt" / ConstructionLoanIndicator
+    # =false (i.e. the field names/values are real and well-formed MISMO,
+    # just never wired into the result dict). No local fixture has an
+    # actual new-construction loan, so the "is new construction" heuristic
+    # below is grounded in confirmed real field names/values but NOT
+    # live-verified against a true-positive sample -- see
+    # doc_rules.py's is_new_construction flag for how it's consumed.
+    construction_loan_indicator = _resolve_bool(sections, "construction_loan")
+    construction_method = _resolve_str(sections, "construction_method")
+
     pud = _resolve_bool(sections, "pud_indicator")
     in_project = _resolve_bool(sections, "in_project_indicator")
     mixed_use = _resolve_bool(sections, "mixed_use_indicator")
@@ -1182,6 +1197,8 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
         "earnest_money_amount": earnest_money_amount,
         "special_flood_hazard": special_flood_hazard,
         "flood_insurance_required": flood_insurance_required,
+        "construction_loan_indicator": construction_loan_indicator,
+        "construction_method": construction_method,
         "lien_priority": lien_priority,
         "fico": fico,
         "ltv": ltv,
@@ -1287,6 +1304,31 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
         "fico": parsed.get("fico"),
         "itin": None,
         "state": parsed.get("property_state"),
+        # Round-4 UAT (30 Nov 2026) dig-more item 9 -- see the module
+        # comment above parse_mismo_xml's own construction_loan_indicator/
+        # construction_method resolution for what is and isn't confirmed
+        # here. True whenever the MISMO construction-loan indicator is
+        # explicitly set, OR the construction method is a real,
+        # non-"SiteBuilt" value (new construction, manufactured, etc.) --
+        # None (unknown) when the loan carries no construction section at
+        # all, same "unknown stays unknown" convention as
+        # flood_insurance_required above.
+        "is_new_construction": (
+            True if parsed.get("construction_loan_indicator") is True
+            else (
+                True if (
+                    parsed.get("construction_method")
+                    and parsed.get("construction_method") != "SiteBuilt"
+                )
+                else (
+                    False if (
+                        parsed.get("construction_loan_indicator") is False
+                        or parsed.get("construction_method") == "SiteBuilt"
+                    )
+                    else None
+                )
+            )
+        ),
         "units": int(parsed["units"]) if parsed.get("units") else 0,
         "county": parsed.get("property_county"),
         "escrow": None,

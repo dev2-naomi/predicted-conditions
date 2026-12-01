@@ -460,6 +460,18 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         "rent free letter", "letter of rent free", "letter of rent-free",
         "rent-free letter from property owner",
     },
+    # Round-4 UAT (30 Nov 2026) dig-more item 8 -- no real Task Tile
+    # category name is confirmed for this doc type (the report's finding
+    # was that it's MISSING, not mislinked), so these are the plausible
+    # real-world name variants of the same NQMF-guideline-named form
+    # (data/conditions_masterlist.json's MC-0013 "Appraisal: 1007"),
+    # following the same "best-effort against plausible names" convention
+    # as the rest of this dict.
+    "fnma form 1007": {
+        "form 1007", "1007", "fnma 1007", "comparable rent schedule",
+        "single family comparable rent schedule", "fnma form 1025",
+        "form 1025",
+    },
     "articles of organization": {
         "certificate of organization", "certificate of formation",
     },

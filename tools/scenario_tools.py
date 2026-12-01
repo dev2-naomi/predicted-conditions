@@ -1260,6 +1260,10 @@ def build_scenario_summary(
             # at all (unknown, not "no").
             "special_flood_hazard": meta.get("special_flood_hazard"),
             "flood_insurance_required": meta.get("flood_insurance_required"),
+            # Round-4 UAT (30 Nov 2026) dig-more item 9 -- see
+            # tools/shared/xml_parser.py's xml_to_loan_profile for what's
+            # confirmed/unconfirmed about this field.
+            "is_new_construction": meta.get("is_new_construction"),
         },
         "numbers": {
             "loan_amount": loan_amount,
