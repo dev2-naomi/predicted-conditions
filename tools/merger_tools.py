@@ -4166,6 +4166,176 @@ def _apply_addenda_presence_backstop(
         # fully hidden rather than left open with no evidence path.
 
 
+# ---------------------------------------------------------------------------
+# Deterministic EMD Check amount cross-check
+# ---------------------------------------------------------------------------
+#
+# Round-4 UAT (30 Nov 2026) found EMD Check's "amount must match the
+# earnest money deposit disclosed on the purchase contract" spec graded
+# wrong on both purchase loans in the report:
+#   - Loan 1 ($105,000 deposit): the engine linked a banking-app
+#     screenshot of RENT payments (from the housing-history folder) —
+#     0 of 4 characteristics met, and it was the wrong document to begin
+#     with. The real proof (4 monthly bank statements showing $106,000
+#     paid to the builder) was in the file, unlinked.
+#   - Loan 2 ($66,000 deposit): the engine marked this spec "2 of 2 met"
+#     — a genuine FALSE PASS — on an escrow-ledger email and a $30,000
+#     gift check, neither of which shows $66,000. The real proof (the
+#     seller's attorney's receipt letter, the $66,000 wire debit, and the
+#     title company's escrow letter) was in the file, unlinked.
+#
+# The engine already has the authoritative deposit figure from the loan
+# data (see tools/shared/xml_parser.py's _extract_earnest_money ->
+# scenario_tools.py's build_scenario_summary -> this module's
+# _build_reference_context, all wired through this same UAT fix) — these
+# two helpers use it to (1) prefer linking whichever EMD-category candidate
+# actually contains that figure over one that doesn't, and (2) grade the
+# amount-match spec itself deterministically rather than trusting the LLM's
+# read of whatever document happened to get linked.
+# ---------------------------------------------------------------------------
+
+_EMD_AMOUNT_TOLERANCE_PCT = 0.02  # 2% — covers e.g. loan 1's $106,000 of
+# bank-statement payments vs. a $105,000 contract deposit (0.95% apart).
+
+_EMD_AMOUNT_MATCH_SPEC_RE = re.compile(
+    r"amount\s+must\s+match.{0,80}(deposit|purchase contract)", re.IGNORECASE
+)
+
+
+def _coerce_amount(val: Any) -> float | None:
+    """Best-effort parse of *val* as a dollar figure — handles real
+    numbers and numeric strings (with "$"/"," stripped). Returns None for
+    anything else, including booleans (``isinstance(True, int)`` is True
+    in Python, which would otherwise silently coerce a flag to 1.0/0.0)."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().replace("$", "").replace(",", "")
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+    return None
+
+
+def _fields_contain_amount(value: Any, expected: float, _depth: int = 0) -> bool:
+    """Recursively scan *value* (typically a document's extracted_fields,
+    or any nested dict/list within it) for a numeric leaf within
+    _EMD_AMOUNT_TOLERANCE_PCT of *expected*.
+
+    No local fixture carries a real EMD-adjacent document's (escrow
+    letter, wire debit, bank statement line item) extracted_fields to
+    confirm which field name Tasktile actually uses for a dollar figure
+    on it, so this deliberately doesn't key off any specific field name —
+    it checks every numeric-looking leaf it can find, the same
+    "best-effort against plausible shapes" approach used elsewhere in this
+    file (e.g. _bank_statement_account_number). Depth-limited to avoid
+    pathological recursion on malformed data.
+    """
+    if _depth > 6:
+        return False
+    if isinstance(value, dict):
+        return any(_fields_contain_amount(v, expected, _depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_fields_contain_amount(v, expected, _depth + 1) for v in value)
+    amount = _coerce_amount(value)
+    if amount is None or amount <= 0:
+        return False
+    tolerance = max(expected * _EMD_AMOUNT_TOLERANCE_PCT, 1.0)
+    return abs(amount - expected) <= tolerance
+
+
+def _rerank_emd_matches_by_amount(
+    doc_type: str,
+    matches: list[dict],
+    loan_facts: dict,
+) -> list[dict]:
+    """When several documents matched EMD Check's own category/alias set,
+    prefer whichever one's own extracted_fields actually contains the
+    loan's known earnest money deposit amount, instead of leaving
+    whatever happened to match first (e.g. a same-category decoy like a
+    rent-payment screenshot — round-4 UAT loan 1) as the one shown linked.
+
+    Deliberately conservative: only reorders within the SAME set of
+    already-matched documents — never pulls in a document from a
+    different doc_type/category, and returns *matches* unchanged whenever
+    there's nothing to gain from reordering (fewer than 2 candidates, no
+    known deposit amount, none or all of them contain it).
+    """
+    if _canonical_doc_type(doc_type) != "emd check":
+        return matches
+    if len(matches) < 2:
+        return matches
+    expected = _coerce_amount(loan_facts.get("earnest_money_amount"))
+    if expected is None:
+        return matches
+    hits = [m for m in matches if _fields_contain_amount(m.get("extracted_fields") or {}, expected)]
+    if not hits or len(hits) == len(matches):
+        return matches
+    hit_ids = {id(m) for m in hits}
+    others = [m for m in matches if id(m) not in hit_ids]
+    return hits + others
+
+
+def _apply_emd_amount_backstop(
+    doc_type: str,
+    specifications: list[Any],
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+    loan_facts: dict,
+) -> None:
+    """Deterministically grade EMD Check's "amount must match the earnest
+    money deposit disclosed on the purchase contract" spec against
+    loan_facts["earnest_money_amount"] — see module comment above.
+
+    Unlike every other backstop in this module, this one can also REMOVE
+    an already-granted "satisfied" verdict, not just add one: when the
+    loan's deposit amount is known but that figure isn't found anywhere
+    in this request's matched/companion document content, any
+    LLM-granted "satisfied" verdict on this spec is reverted back to open
+    instead of left as a false pass (round-4 UAT loan 2's exact finding —
+    "2 of 2 met" on documents that don't show the deposit amount). This
+    is deliberately narrow: it only overrides a verdict for this one spec
+    family, and only when a real ground-truth number exists to check
+    against — never a general "don't trust the LLM" policy. When no
+    authoritative deposit amount is available at all, this function does
+    nothing and the spec is left to the LLM's best-effort read, exactly as
+    before this backstop existed. Mutates satisfied_specs in place.
+    """
+    if _canonical_doc_type(doc_type) != "emd check":
+        return
+    expected = _coerce_amount(loan_facts.get("earnest_money_amount"))
+    if expected is None:
+        return
+
+    matching_specs = [
+        spec for spec in specifications
+        if _EMD_AMOUNT_MATCH_SPEC_RE.search(_spec_text(spec))
+    ]
+    if not matching_specs:
+        return
+
+    found = any(_fields_contain_amount(fields, expected) for fields in all_fields)
+
+    for spec in matching_specs:
+        text = _spec_text(spec)
+        already = next((s for s in satisfied_specs if s.get("specification") == text), None)
+        if found:
+            if already is None:
+                satisfied_specs.append({
+                    "specification": text,
+                    "reason": (
+                        f"Confirmed deterministically — a submitted document's own "
+                        f"data contains ${expected:,.0f}, matching the earnest money "
+                        f"deposit amount on the loan file."
+                    ),
+                })
+        elif already is not None:
+            satisfied_specs.remove(already)
+
+
 def _is_account_holder_name_spec(text: str) -> bool:
     """True for specs asking the statement to show the account in the
     borrower's own name/ownership (vs. the business's name), regardless of
@@ -4203,6 +4373,10 @@ def _build_reference_context(scenario_summary: dict, submitted_docs: list[dict])
         ("loan_amount", "loan_amount"),
         ("purchase_price", "purchase_price"),
         ("appraised_value", "appraised_value"),
+        # Round-4 UAT (30 Nov 2026): surfaced so EMD Check's amount-match
+        # spec can be cross-checked against a real figure — see
+        # _apply_emd_amount_backstop and _rerank_emd_matches_by_amount.
+        ("earnest_money_amount", "earnest_money_amount"),
         ("LTV", "ltv"),
         ("CLTV", "cltv"),
     ):
@@ -4679,6 +4853,13 @@ def run_satisfaction_pass(
         primary_matches, fallback_matches = _split_primary_fallback_docs(doc_type, submitted_docs)
         primary_matches = _filter_to_subject_property(primary_matches, doc_type, scenario_summary)
         fallback_matches = _filter_to_subject_property(fallback_matches, doc_type, scenario_summary)
+        # Round-4 UAT (30 Nov 2026): when multiple EMD-category candidates
+        # matched, prefer whichever one actually contains the loan's known
+        # deposit amount over a same-category decoy — see
+        # _rerank_emd_matches_by_amount's docstring.
+        primary_matches = _rerank_emd_matches_by_amount(
+            doc_type, primary_matches, reference_context.get("loan_facts", {}) or {},
+        )
         matches = primary_matches or fallback_matches
         # True when the ONLY thing standing in for this document_type is an
         # addendum/amendment/counter-offer (no genuine primary document was
@@ -4993,6 +5174,14 @@ def run_satisfaction_pass(
         # contract also exists).
         _apply_addenda_presence_backstop(
             doc_type, dr.get("specifications", []), satisfied_specs, fallback_matches,
+        )
+        # Deterministic backstop for EMD Check's "amount must match" spec
+        # — see _apply_emd_amount_backstop for why this needs to be able
+        # to both confirm AND revert a false-positive LLM verdict (ticket
+        # SBIQ-4276/4277, round-4 UAT false-pass finding).
+        _apply_emd_amount_backstop(
+            doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
+            reference_context.get("loan_facts", {}) or {},
         )
         # Deterministic backstop for the "account must be shown in the
         # borrower's own name" spec family (see BUSINESS-OWNERSHIP / CPA

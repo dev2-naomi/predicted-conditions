@@ -44,8 +44,17 @@ from tools.doc_rules import (
     derive_flags,
     mandatory_docs,
 )
-from tools.merger_tools import _canonical_doc_type, _find_all_submitted_docs
+from tools.merger_tools import (
+    _canonical_doc_type,
+    _find_all_submitted_docs,
+    _apply_emd_amount_backstop,
+    _rerank_emd_matches_by_amount,
+    _fields_contain_amount,
+    _coerce_amount,
+)
 from tools.shared.manifest_parser import CATEGORY_ID_TO_DOC_TYPE
+from tools.shared.xml_parser import parse_mismo_xml, xml_to_loan_profile
+from tools.scenario_tools import build_scenario_summary
 
 
 def _floor_and_conditional(flags: dict) -> list[dict]:
@@ -358,3 +367,245 @@ class TestNewTPODisclosureConditions:
         document from category 1028's 'Acknowledgement of Intent to
         Proceed', confirmed via the Task Tile category list itself."""
         assert CATEGORY_ID_TO_DOC_TYPE[1019] == "other"
+
+
+# ---------------------------------------------------------------------------
+# Group 5: EMD Check amount cross-check. Both purchase loans in the report
+# had this graded wrong: loan 1 ($105,000 deposit) linked a rent-payment
+# screenshot (0/4 characteristics met, and the wrong document to begin
+# with); loan 2 ($66,000 deposit) was marked "2 of 2 met" -- a false pass
+# -- on an escrow-ledger email and a gift check, neither showing $66,000.
+#
+# These tests call the deterministic pieces directly (not via
+# run_satisfaction_pass's full pipeline) to avoid a real LLM call, exactly
+# like the existing _apply_bank_statement_coverage_backstop /
+# _apply_appraisal_report_backstop tests in
+# tests/test_ticket_4276_duplicate_copy_selection.py and
+# tests/test_ticket_4277_requirement_scoping.py.
+# ---------------------------------------------------------------------------
+
+_EMD_AMOUNT_SPEC = (
+    "Amount must match the earnest money deposit disclosed on the purchase contract"
+)
+
+
+class TestCoerceAmount:
+    def test_parses_plain_numbers(self):
+        assert _coerce_amount(105000) == 105000.0
+        assert _coerce_amount(105000.5) == 105000.5
+
+    def test_parses_dollar_and_comma_formatted_strings(self):
+        assert _coerce_amount("$105,000") == 105000.0
+        assert _coerce_amount("105,000.00") == 105000.0
+
+    def test_none_for_junk_and_booleans(self):
+        """Booleans are ints in Python -- must not silently coerce a flag
+        to 1.0/0.0."""
+        assert _coerce_amount(None) is None
+        assert _coerce_amount("not a number") is None
+        assert _coerce_amount(True) is None
+        assert _coerce_amount(False) is None
+
+
+class TestFieldsContainAmount:
+    def test_finds_a_top_level_numeric_match(self):
+        assert _fields_contain_amount({"debit_amount": 66000}, 66000.0) is True
+
+    def test_finds_a_nested_numeric_match(self):
+        assert _fields_contain_amount(
+            {"transactions": [{"type": "wire", "amount": 66000}]}, 66000.0,
+        ) is True
+
+    def test_tolerates_loan_1s_small_rounding_gap(self):
+        """Loan 1's real-world shape: $106,000 of bank-statement payments
+        against a $105,000 contract deposit (0.95% apart) -- must count
+        as a match, not a miss."""
+        assert _fields_contain_amount({"total_paid": 106000}, 105000.0) is True
+
+    def test_unrelated_amount_does_not_match(self):
+        assert _fields_contain_amount({"amount": 30000}, 66000.0) is False
+
+    def test_no_numeric_fields_at_all(self):
+        assert _fields_contain_amount({"description": "escrow ledger"}, 66000.0) is False
+
+
+class TestRerankEmdMatchesByAmount:
+    """Loan 1's exact shape: a same-category decoy (rent-payment
+    screenshot) and the real evidence both land in EMD Check's matched
+    set -- the real one should be preferred as the document shown linked."""
+
+    def test_prefers_the_document_that_contains_the_amount(self):
+        decoy = _submitted("EMD Check")
+        decoy["extracted_fields"] = {"transaction_type": "rent", "amount": 1500}
+        real = _submitted("EMD Check")
+        real["extracted_fields"] = {"amount": 105000}
+        reordered = _rerank_emd_matches_by_amount(
+            "EMD Check", [decoy, real], {"earnest_money_amount": 105000},
+        )
+        assert reordered[0] is real
+        assert len(reordered) == 2
+
+    def test_no_op_when_amount_unknown(self):
+        decoy = _submitted("EMD Check")
+        real = _submitted("EMD Check")
+        real["extracted_fields"] = {"amount": 105000}
+        original = [decoy, real]
+        assert _rerank_emd_matches_by_amount("EMD Check", original, {}) == original
+
+    def test_no_op_when_fewer_than_two_matches(self):
+        real = _submitted("EMD Check")
+        real["extracted_fields"] = {"amount": 105000}
+        assert _rerank_emd_matches_by_amount(
+            "EMD Check", [real], {"earnest_money_amount": 105000},
+        ) == [real]
+
+    def test_no_op_when_none_of_the_candidates_contain_the_amount(self):
+        """Neither candidate shows the real figure -- nothing to prefer,
+        order stays as-is (this is exactly loan 2's shape if the real
+        evidence lives under a doc_type not even in this matched set)."""
+        ledger_email = _submitted("EMD Check")
+        gift_check = _submitted("EMD Check")
+        gift_check["extracted_fields"] = {"amount": 30000}
+        original = [ledger_email, gift_check]
+        assert _rerank_emd_matches_by_amount(
+            "EMD Check", original, {"earnest_money_amount": 66000},
+        ) == original
+
+    def test_non_emd_doc_type_untouched(self):
+        decoy = _submitted("Bank Statement")
+        real = _submitted("Bank Statement")
+        real["extracted_fields"] = {"amount": 105000}
+        original = [decoy, real]
+        assert _rerank_emd_matches_by_amount(
+            "Bank Statement", original, {"earnest_money_amount": 105000},
+        ) == original
+
+
+class TestEmdAmountBackstop:
+    def test_confirms_when_amount_found(self):
+        """Loan 2's shape if the real wire debit/escrow letter IS among
+        the matched/companion fields: force-satisfy deterministically."""
+        specs = [_EMD_AMOUNT_SPEC]
+        satisfied: list[dict] = []
+        all_fields = [{"debit_amount": 66000}]
+        _apply_emd_amount_backstop(
+            "EMD Check", specs, satisfied, all_fields, {"earnest_money_amount": 66000},
+        )
+        satisfied_texts = {s["specification"] for s in satisfied}
+        assert _EMD_AMOUNT_SPEC in satisfied_texts
+
+    def test_reverts_a_false_pass_when_amount_not_found(self):
+        """Loan 2's exact finding: the LLM (simulated here by
+        pre-populating satisfied_specs) marked this spec satisfied on an
+        escrow-ledger email + a gift check, neither containing $66,000 --
+        the backstop must revert that back to open."""
+        specs = [_EMD_AMOUNT_SPEC]
+        satisfied: list[dict] = [
+            {"specification": _EMD_AMOUNT_SPEC, "reason": "LLM said satisfied (false pass)"}
+        ]
+        all_fields = [{"description": "escrow ledger"}, {"amount": 30000}]
+        _apply_emd_amount_backstop(
+            "EMD Check", specs, satisfied, all_fields, {"earnest_money_amount": 66000},
+        )
+        satisfied_texts = {s["specification"] for s in satisfied}
+        assert _EMD_AMOUNT_SPEC not in satisfied_texts
+
+    def test_leaves_llm_verdict_untouched_when_amount_unknown(self):
+        """No authoritative deposit figure at all -- nothing to check
+        against, so an existing LLM verdict (right or wrong) must be left
+        alone rather than guessed at."""
+        specs = [_EMD_AMOUNT_SPEC]
+        satisfied: list[dict] = [
+            {"specification": _EMD_AMOUNT_SPEC, "reason": "LLM said satisfied"}
+        ]
+        all_fields = [{"description": "escrow ledger"}]
+        _apply_emd_amount_backstop("EMD Check", specs, satisfied, all_fields, {})
+        satisfied_texts = {s["specification"] for s in satisfied}
+        assert _EMD_AMOUNT_SPEC in satisfied_texts  # untouched, not removed
+
+    def test_does_not_duplicate_an_already_correct_confirmation(self):
+        specs = [_EMD_AMOUNT_SPEC]
+        satisfied: list[dict] = [
+            {"specification": _EMD_AMOUNT_SPEC, "reason": "LLM already confirmed correctly"}
+        ]
+        all_fields = [{"amount": 66000}]
+        _apply_emd_amount_backstop(
+            "EMD Check", specs, satisfied, all_fields, {"earnest_money_amount": 66000},
+        )
+        assert len(satisfied) == 1
+
+    def test_non_emd_doc_type_unaffected(self):
+        specs = [_EMD_AMOUNT_SPEC]
+        satisfied: list[dict] = []
+        all_fields = [{"amount": 66000}]
+        _apply_emd_amount_backstop(
+            "Bank Statement", specs, satisfied, all_fields, {"earnest_money_amount": 66000},
+        )
+        assert satisfied == []
+
+    def test_unrelated_specs_on_emd_check_are_unaffected(self):
+        unrelated_spec = (
+            "If the earnest money check has cleared the bank, bank statements must "
+            "cover the period up to and including the date the check cleared"
+        )
+        specs = [unrelated_spec]
+        satisfied: list[dict] = []
+        all_fields = [{"amount": 66000}]
+        _apply_emd_amount_backstop(
+            "EMD Check", specs, satisfied, all_fields, {"earnest_money_amount": 66000},
+        )
+        assert satisfied == []
+
+
+# ---------------------------------------------------------------------------
+# Group 6: the loan's earnest money deposit amount is now actually parsed
+# from the loan file and wired through to where the EMD backstop above can
+# use it (xml_parser.py -> scenario_tools.py -> merger_tools.py).
+# ---------------------------------------------------------------------------
+
+_EMD_XML = """<MESSAGE>
+  <PURCHASE_CREDIT>
+    <PurchaseCreditType>EarnestMoney</PurchaseCreditType>
+    <PurchaseCreditAmount>105000</PurchaseCreditAmount>
+  </PURCHASE_CREDIT>
+</MESSAGE>"""
+
+_NO_EMD_XML = """<MESSAGE>
+  <PURCHASE_CREDIT>
+    <PurchaseCreditType>SellerCredit</PurchaseCreditType>
+    <PurchaseCreditAmount>5000</PurchaseCreditAmount>
+  </PURCHASE_CREDIT>
+</MESSAGE>"""
+
+
+class TestEarnestMoneyAmountExtraction:
+    def test_extracts_earnest_money_purchase_credit(self):
+        parsed = parse_mismo_xml(_EMD_XML)
+        assert parsed.get("earnest_money_amount") == 105000.0
+
+    def test_ignores_other_purchase_credit_types(self):
+        parsed = parse_mismo_xml(_NO_EMD_XML)
+        assert parsed.get("earnest_money_amount") is None
+
+    def test_absent_when_no_purchase_credit_section_at_all(self):
+        parsed = parse_mismo_xml("<MESSAGE><TERMS_OF_LOAN/></MESSAGE>")
+        assert parsed.get("earnest_money_amount") is None
+
+
+class TestEarnestMoneyAmountWiredIntoScenarioSummary:
+    def test_reaches_scenario_summary_numbers(self):
+        profile = xml_to_loan_profile(_EMD_XML)
+        assert profile["_xml_supplemental"]["earnest_money_amount"] == 105000.0
+        cmd = build_scenario_summary.func(
+            state={"scenario_summary": {"_loan_profile": profile}},
+        )
+        ss = cmd.update["scenario_summary"]
+        assert ss["numbers"]["earnest_money_amount"] == 105000.0
+
+    def test_none_when_loan_has_no_earnest_money_section(self):
+        profile = xml_to_loan_profile(_NO_EMD_XML)
+        cmd = build_scenario_summary.func(
+            state={"scenario_summary": {"_loan_profile": profile}},
+        )
+        ss = cmd.update["scenario_summary"]
+        assert ss["numbers"]["earnest_money_amount"] is None
