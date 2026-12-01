@@ -614,15 +614,27 @@ def _extract_assets(sections: Dict[str, Any]) -> List[Dict]:
 # both purchase loans in the report had the figure in their loan data
 # ($105,000 / $66,000) but nothing downstream could read it. MISMO v3.4
 # carries this as a PURCHASE_CREDIT entry (PURCHASE_CREDIT is already a
-# _REPEATING_CONTAINER above, just never consumed) with
-# PurchaseCreditType="EarnestMoney" and a PurchaseCreditAmount. Best-effort
-# against the standard MISMO enum value — no local fixture's loan.xml
-# carries a real PURCHASE_CREDIT section to confirm the exact tag/enum
-# value against, so this is flagged the same way other unconfirmed field
-# names in this file are (e.g. the flood/property-address comments above).
+# _REPEATING_CONTAINER above, just never consumed).
+#
+# Confirmed against a real producer export (compiled_inputs/montes/
+# loan.xml, a genuine Purchase loan with "EMD Docs" on file): its single
+# PURCHASE_CREDIT entry carries PurchaseCreditAmount=5000.00 but NO
+# PurchaseCreditType tag at all -- only PurchaseCreditSourceType=
+# "BorrowerPaidOutsideClosing" (a standard MISMO enum value describing
+# funds the borrower paid before/outside the closing transaction, which is
+# exactly how earnest money is paid). So two lookup strategies, in order:
+#   1. PurchaseCreditType containing "earnest" (the textbook MISMO v3.4
+#      enum value) -- preferred whenever present.
+#   2. Fallback for files like montes' that never populate
+#      PurchaseCreditType at all: when there's exactly ONE PURCHASE_CREDIT
+#      entry on the file and it's not explicitly tagged as some OTHER kind
+#      of credit (seller concession, lender/employer paid, financed MI),
+#      treat it as the earnest money deposit -- the only unambiguous
+#      "purchase credit" case. Multiple untyped entries are left
+#      unresolved (returns None) rather than guessing which one is EMD.
 def _extract_earnest_money(sections: Dict[str, Any]) -> Optional[float]:
     raw = sections.get("PURCHASE_CREDIT", [])
-    if not isinstance(raw, list):
+    if not isinstance(raw, list) or not raw:
         return None
     for item in raw:
         credit_type = (item.get("PurchaseCreditType") or "").strip().lower()
@@ -630,6 +642,16 @@ def _extract_earnest_money(sections: Dict[str, Any]) -> Optional[float]:
             amount = _safe_float(item.get("PurchaseCreditAmount"))
             if amount is not None:
                 return amount
+    if len(raw) == 1:
+        item = raw[0]
+        credit_type = (item.get("PurchaseCreditType") or "").strip().lower()
+        source_type = (item.get("PurchaseCreditSourceType") or "").strip().lower()
+        non_emd_markers = (
+            "seller", "concession", "lender", "employer", "realestateagent",
+            "builder", "relocation", "other",
+        )
+        if not credit_type and not any(m in source_type for m in non_emd_markers):
+            return _safe_float(item.get("PurchaseCreditAmount"))
     return None
 
 

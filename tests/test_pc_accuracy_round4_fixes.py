@@ -591,6 +591,60 @@ class TestEarnestMoneyAmountExtraction:
         parsed = parse_mismo_xml("<MESSAGE><TERMS_OF_LOAN/></MESSAGE>")
         assert parsed.get("earnest_money_amount") is None
 
+    def test_single_untyped_purchase_credit_with_borrower_paid_source_counts_as_emd(self):
+        """Real producer shape, confirmed against compiled_inputs/montes/
+        loan.xml (a genuine Purchase loan with 'EMD Docs' in the file):
+        no PurchaseCreditType tag at all, only
+        PurchaseCreditSourceType=BorrowerPaidOutsideClosing -- the only
+        unambiguous case (a single, untyped credit) must still resolve."""
+        xml = """<MESSAGE>
+          <PURCHASE_CREDIT>
+            <PurchaseCreditAmount>5000.00</PurchaseCreditAmount>
+            <PurchaseCreditSourceType>BorrowerPaidOutsideClosing</PurchaseCreditSourceType>
+          </PURCHASE_CREDIT>
+        </MESSAGE>"""
+        parsed = parse_mismo_xml(xml)
+        assert parsed.get("earnest_money_amount") == 5000.0
+
+    def test_single_untyped_seller_paid_credit_does_not_count_as_emd(self):
+        """Negative control: an untyped credit whose source is clearly
+        NOT the borrower (e.g. a seller concession) must not be guessed
+        as earnest money."""
+        xml = """<MESSAGE>
+          <PURCHASE_CREDIT>
+            <PurchaseCreditAmount>8000.00</PurchaseCreditAmount>
+            <PurchaseCreditSourceType>SellerPaid</PurchaseCreditSourceType>
+          </PURCHASE_CREDIT>
+        </MESSAGE>"""
+        parsed = parse_mismo_xml(xml)
+        assert parsed.get("earnest_money_amount") is None
+
+    def test_multiple_untyped_purchase_credits_are_left_unresolved(self):
+        """Negative control: ambiguous when there's more than one untyped
+        credit -- must not guess which one is EMD."""
+        xml = """<MESSAGE>
+          <PURCHASE_CREDITS>
+            <PURCHASE_CREDIT>
+              <PurchaseCreditAmount>5000.00</PurchaseCreditAmount>
+            </PURCHASE_CREDIT>
+            <PURCHASE_CREDIT>
+              <PurchaseCreditAmount>3000.00</PurchaseCreditAmount>
+            </PURCHASE_CREDIT>
+          </PURCHASE_CREDITS>
+        </MESSAGE>"""
+        parsed = parse_mismo_xml(xml)
+        assert parsed.get("earnest_money_amount") is None
+
+    def test_montes_fixture_resolves_to_five_thousand(self):
+        """Direct regression guard against the exact real fixture this
+        fallback was built from."""
+        montes_xml = REPO_DIR / "compiled_inputs" / "montes" / "loan.xml"
+        if not montes_xml.exists():
+            import pytest
+            pytest.skip("compiled_inputs/montes is a local-only fixture, not committed to git")
+        parsed = parse_mismo_xml(montes_xml.read_text())
+        assert parsed.get("earnest_money_amount") == 5000.0
+
 
 class TestEarnestMoneyAmountWiredIntoScenarioSummary:
     def test_reaches_scenario_summary_numbers(self):
