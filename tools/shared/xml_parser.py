@@ -607,6 +607,54 @@ def _extract_assets(sections: Dict[str, Any]) -> List[Dict]:
     return assets
 
 
+# Round-4 UAT (30 Nov 2026): the earnest money deposit amount the engine
+# needs to cross-check EMD Check's "amount must match the earnest money
+# deposit disclosed on the purchase contract" spec (see merger_tools.py's
+# _apply_emd_amount_backstop) was never parsed from the loan file at all —
+# both purchase loans in the report had the figure in their loan data
+# ($105,000 / $66,000) but nothing downstream could read it. MISMO v3.4
+# carries this as a PURCHASE_CREDIT entry (PURCHASE_CREDIT is already a
+# _REPEATING_CONTAINER above, just never consumed).
+#
+# Confirmed against a real producer export (compiled_inputs/montes/
+# loan.xml, a genuine Purchase loan with "EMD Docs" on file): its single
+# PURCHASE_CREDIT entry carries PurchaseCreditAmount=5000.00 but NO
+# PurchaseCreditType tag at all -- only PurchaseCreditSourceType=
+# "BorrowerPaidOutsideClosing" (a standard MISMO enum value describing
+# funds the borrower paid before/outside the closing transaction, which is
+# exactly how earnest money is paid). So two lookup strategies, in order:
+#   1. PurchaseCreditType containing "earnest" (the textbook MISMO v3.4
+#      enum value) -- preferred whenever present.
+#   2. Fallback for files like montes' that never populate
+#      PurchaseCreditType at all: when there's exactly ONE PURCHASE_CREDIT
+#      entry on the file and it's not explicitly tagged as some OTHER kind
+#      of credit (seller concession, lender/employer paid, financed MI),
+#      treat it as the earnest money deposit -- the only unambiguous
+#      "purchase credit" case. Multiple untyped entries are left
+#      unresolved (returns None) rather than guessing which one is EMD.
+def _extract_earnest_money(sections: Dict[str, Any]) -> Optional[float]:
+    raw = sections.get("PURCHASE_CREDIT", [])
+    if not isinstance(raw, list) or not raw:
+        return None
+    for item in raw:
+        credit_type = (item.get("PurchaseCreditType") or "").strip().lower()
+        if "earnest" in credit_type:
+            amount = _safe_float(item.get("PurchaseCreditAmount"))
+            if amount is not None:
+                return amount
+    if len(raw) == 1:
+        item = raw[0]
+        credit_type = (item.get("PurchaseCreditType") or "").strip().lower()
+        source_type = (item.get("PurchaseCreditSourceType") or "").strip().lower()
+        non_emd_markers = (
+            "seller", "concession", "lender", "employer", "realestateagent",
+            "builder", "relocation", "other",
+        )
+        if not credit_type and not any(m in source_type for m in non_emd_markers):
+            return _safe_float(item.get("PurchaseCreditAmount"))
+    return None
+
+
 def _extract_declarations(sections: Dict[str, Any]) -> Dict[str, Optional[bool]]:
     decl_section = sections.get("DECLARATION_DETAIL", {})
     if isinstance(decl_section, list):
@@ -955,6 +1003,12 @@ def _flat_loan_json_to_profile(data: Dict[str, Any]) -> Dict[str, Any]:
             "balloon": None, "lien_priority": None,
         },
         "cash_out_amount": None,
+        # Best-effort guess at this flat shape's key name for the earnest
+        # money deposit amount — no sample flat loan JSON seen carries this
+        # field, so both plausible names are tried; falls back to None
+        # (same as every other field this flat shape can't supply) rather
+        # than guessing a wrong default.
+        "earnest_money_amount": data.get("EarnestMoney") or data.get("EarnestMoneyAmount"),
         "total_monthly_income": None,
         "total_monthly_liabilities": None,
         "proposed_housing_expense": None,
@@ -1044,6 +1098,7 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
     units = _resolve_float(sections, "units")
     appraised_value = _resolve_float(sections, "appraised_value")
     purchase_price = _resolve_float(sections, "purchase_price")
+    earnest_money_amount = _extract_earnest_money(sections)
     citizenship = _resolve_str(sections, "citizenship")
     military = _resolve_bool(sections, "military")
     total_monthly_income = _resolve_float(sections, "total_monthly_income")
@@ -1124,6 +1179,7 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
         "year_built": year_built,
         "appraised_value": appraised_value,
         "purchase_price": purchase_price,
+        "earnest_money_amount": earnest_money_amount,
         "special_flood_hazard": special_flood_hazard,
         "flood_insurance_required": flood_insurance_required,
         "lien_priority": lien_priority,
@@ -1319,6 +1375,7 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
             "lien_priority": parsed.get("lien_priority"),
         },
         "cash_out_amount": parsed.get("cash_out_amount"),
+        "earnest_money_amount": parsed.get("earnest_money_amount"),
         "total_monthly_income": parsed.get("total_monthly_income"),
         "total_monthly_liabilities": parsed.get("total_monthly_liabilities"),
         "proposed_housing_expense": parsed.get("proposed_housing_expense"),

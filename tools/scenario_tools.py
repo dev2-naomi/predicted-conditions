@@ -1196,6 +1196,14 @@ def build_scenario_summary(
     purchase_price = meta.get("purchase_price")
     if purchase_price is None:
         purchase_price = meta.get("property_value")
+    # Round-4 UAT (30 Nov 2026): the earnest money deposit amount, sourced
+    # from the loan file's PURCHASE_CREDIT section (see
+    # tools/shared/xml_parser.py's _extract_earnest_money) — lets EMD
+    # Check's "amount must match the earnest money deposit disclosed on
+    # the purchase contract" spec be checked against a real figure instead
+    # of trusting whichever document happened to get linked (see
+    # merger_tools.py's _apply_emd_amount_backstop).
+    earnest_money_amount = supplemental.get("earnest_money_amount")
     note_rate = loan_program.get("rate")
     ltv = meta.get("ltv_pct")
     cltv = meta.get("cltv_pct")
@@ -1257,6 +1265,7 @@ def build_scenario_summary(
             "loan_amount": loan_amount,
             "purchase_price": purchase_price,
             "appraised_value": appraised_value,
+            "earnest_money_amount": earnest_money_amount,
             "note_rate": note_rate,
             "LTV": ltv,
             "CLTV": cltv,
@@ -1352,6 +1361,15 @@ def build_scenario_summary(
                 summary["is_declining_market"] = extra["DecliningMarket"]
             if extra.get("CashOutAmount") is not None and summary.get("cash_out_amount") is None:
                 summary["cash_out_amount"] = extra["CashOutAmount"]
+            # Best-effort eligibility-engine fallback for the earnest money
+            # amount, same reasoning as CashOutAmount above — unconfirmed
+            # key name, no local fixture carries it, only used when the
+            # loan XML itself didn't already supply one.
+            if summary["numbers"].get("earnest_money_amount") is None:
+                for key in ("EarnestMoneyAmount", "EarnestMoney"):
+                    if extra.get(key) is not None:
+                        summary["numbers"]["earnest_money_amount"] = extra[key]
+                        break
 
     # Missing core variables — structured with why_it_matters and likely_document_or_source
     _REQUIRED_FIELDS: list[tuple[str, Any, str, str]] = [

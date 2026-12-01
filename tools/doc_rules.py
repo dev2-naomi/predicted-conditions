@@ -150,6 +150,19 @@ def derive_flags(ss: dict) -> dict:
     citizenship_raw = str(app.get("citizenship") or app.get("Citizenship") or "").strip().lower()
     is_itin = "itin" in citizenship_raw or any("itin" in lbl for lbl in income_labels)
     is_foreign_national = "foreign" in citizenship_raw and "non-foreign" not in citizenship_raw
+    # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card" missed --
+    # real, confirmed eligibility-engine field value (application_data.
+    # Citizenship, confirmed "US Citizen" on 4 local fixtures via
+    # tools/shared/xml_parser.py's _CITIZENSHIP_MAP, which also confirms
+    # the real MISMO-sourced friendly string is "Permanent Resident" for
+    # PermanentResidentAlien). Guideline-grounded (data/guidelines.md's
+    # "PERMANENT RESIDENT ALIENS" section). "non-permanent resident"
+    # contains "permanent resident" as a substring, so it must be excluded
+    # explicitly, same pattern as is_foreign_national/non-foreign above.
+    is_permanent_resident = (
+        "permanent resident" in citizenship_raw
+        and "non-permanent resident" not in citizenship_raw
+    )
 
     # LLC/entity-vesting flag — drives canonical_doc_specs.json's
     # "entity_type=LLC" conditions on the "operating or partnership
@@ -226,10 +239,12 @@ def derive_flags(ss: dict) -> dict:
         "is_self_employed_borrower": is_self_employed_borrower,
         "is_itin": is_itin,
         "is_foreign_national": is_foreign_national,
+        "is_permanent_resident": is_permanent_resident,
         "is_llc": is_llc,
         "has_reo": total_props > 0,
         "has_large_deposits": bool(assets.get("has_large_deposit_flags")),
         "has_gift": bool(assets.get("has_gift_indicators")),
+        "current_residence_basis": _current_residence_basis(ss),
         "has_loan_application": _has_loan_application(ss),
         "has_asset_statement": _has_asset_statement(ss),
         "flood_insurance_required": flood_insurance_required,
@@ -489,6 +504,29 @@ def _has_rent_free_letter(ss: dict) -> bool:
         if any(tok in name or tok in dtype for tok in _RENT_FREE_LETTER_TOKENS):
             return True
     return False
+
+
+# Round-4 UAT (30 Nov 2026): "Housing history (rent-free letter, VOR, rent
+# receipt, mortgage history)" was missed on loans 1 and 4 -- guideline-
+# grounded (data/guidelines.md's "HOUSING HISTORY" section: "All programs
+# require verification of the borrower's housing history"), this is a
+# UNIVERSAL requirement, not something gated on investment/NOO occupancy
+# the way the existing is_noo-only Verification of Rent block is. Confirmed
+# against real loan XML data (BorrowerResidencyBasisType is present on all
+# 4 local fixtures with residence data: "Own"/"Rent"/"LivingRentFree") --
+# not a guess at field names, an actual confirmed MISMO enum.
+def _current_residence_basis(ss: dict) -> str | None:
+    """Lowercased BorrowerResidencyBasisType ("own"/"rent"/"livingrentfree")
+    of the CURRENT residence (BorrowerResidencyType == "Current"), or None
+    when no residence data is present at all. See module comment above and
+    tools/shared/xml_parser.py's _extract_residences()."""
+    for res in ss.get("residences") or []:
+        if not isinstance(res, dict):
+            continue
+        if str(res.get("type") or "").strip().lower() == "current":
+            basis = res.get("basis")
+            return str(basis).strip().lower() if basis else None
+    return None
 
 
 def _appraisal_ordered_for_different_lender(ss: dict) -> bool:
@@ -1215,13 +1253,62 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Signed by all borrowers", "Identifies the subject property address",
               "Declares the property will not be owner-occupied"],
              ["Investment/NOO loans require a business-purpose certification"]))
-        docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
-             ["Current executed lease agreement", "Monthly rent amount",
-              "Lease term and tenant information"],
-             ["Lease required to document rental income for investment properties"]))
+        # Verification of Rent stays universal to every NOO loan (it is a
+        # borrower housing-history check, not a subject-property income
+        # document) -- its own evidence-based suppression already exists
+        # below (_VOR_DOCS, gated on mortgage-statement/rent-free-letter
+        # evidence, ticket 4274 AC6) and is correct as-is.
         docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
              ["Tenant verification and monthly rent confirmed", "Payment history if available"],
              ["Rental income verification required for investment properties"]))
+        # "Rental Agreement" (the lease) used to be injected here
+        # unconditionally for EVERY non-owner-occupied loan, regardless of
+        # how the loan actually qualifies. Round-4 UAT (30 Nov 2026) found
+        # this as an over-ask on loan 3 (Flex Select, 12-month business
+        # bank-statement income, investment, rate/term refi, LLC): "Income
+        # is from bank statements, not rent; no lease condition and no
+        # lease in the file" -- there is no underwriter condition, no
+        # document, and it is not on the loan's Submission Requirements
+        # list. A lease is only relevant when the subject property's
+        # rental income is actually being used to qualify (DSCR), which is
+        # already covered below by the `is_dscr` block's own
+        # DSCR-specific "Rental Agreement" entry (lease OR Form 1007/1025
+        # market rent schedule). Removed from this universal is_noo block
+        # so a bank-statement/full-doc/1099/asset-depletion-qualified
+        # investor no longer gets an unneeded lease request.
+
+    # Universal housing-history floor (round-4 UAT, 30 Nov 2026 -- see
+    # _current_residence_basis' module comment): "all programs require
+    # verification of the borrower's housing history" per guideline, keyed
+    # off the CURRENT residence's own basis rather than occupancy/NOO
+    # status. Deliberately separate from the is_noo block's own
+    # NOO-always Verification of Rent above -- on an owner-occupied loan
+    # where the borrower currently rents their existing home (e.g. loan 1:
+    # new-construction primary purchase), nothing above would ever inject
+    # VOR at all. Same canonical type either way, so if BOTH triggers fire
+    # on the same loan (e.g. an investor who also currently rents) they
+    # collapse into one request downstream, not two.
+    basis = flags.get("current_residence_basis")
+    if basis == "rent" and "Verification of Rent" not in {d["document_type"] for d in docs}:
+        docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
+             ["Institutional VOR or, if a private-party landlord, a copy of the lease plus "
+              "12 consecutive months of canceled checks/bank statements/Venmo-PayPal "
+              "records", "Combined late mortgage/rental payments over the past 12 months "
+              "must be current at closing"],
+             ["Housing history verification is required for every program when the "
+              "borrower's current residence is rented"]))
+    elif basis == "livingrentfree":
+        docs.append(_doc("Rent-Free Letter", "Income", "P2", "SOFT-STOP",
+             ["Signed by the property owner", "Confirms the borrower resides there free of "
+              "any rent obligation"],
+             ["Borrowers living rent-free must provide a rent-free letter from the "
+              "property owner in place of a Verification of Rent"]))
+    elif basis == "own":
+        docs.append(_doc("Verification of Mortgage", "Credit", "P1", "SOFT-STOP",
+             ["12-month payment history for the current residence's mortgage",
+              "Current balance and payment amount"],
+             ["Housing history verification is required for every program when the "
+              "borrower's current residence carries its own mortgage"]))
 
     # Injected whenever has_reo OR is_refinance — mirrors _VOM_DOCS' own
     # negative-gate keep-condition below (`not has_reo and not is_refinance`
@@ -1232,7 +1319,10 @@ def conditional_docs(flags: dict) -> list[dict]:
     # backing for VOM — confirmed via 3x rerun testing to flip the doc-type
     # set 1-in-3 runs even though occupancy/REO/purpose were 100% stable
     # across those reruns (see _segoviano_consistency.py results).
-    if flags["has_reo"] or flags["is_refinance"]:
+    if (
+        (flags["has_reo"] or flags["is_refinance"])
+        and "Verification of Mortgage" not in {d["document_type"] for d in docs}
+    ):
         docs.append(_doc("Verification of Mortgage", "Credit", "P1", "SOFT-STOP",
              ["12-month payment history for all mortgages", "Current balance and payment amount"],
              ["Mortgage payment verification required for borrowers with existing real estate "
@@ -1253,6 +1343,22 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["HOA budget and financials", "Owner-occupancy ratio", "Litigation and insurance status",
               "Delinquent-dues percentage"],
              ["Condominium project review required for condo property types"]))
+        # Round-4 UAT (30 Nov 2026, loan 2, NY condo): "Condo Master
+        # Policy" missed -- distinct from the Condo PUD Questionnaire
+        # above (that's the HOA project-eligibility review; this is the
+        # HOA's own insurance policy). Guideline-grounded (data/
+        # guidelines.md's "CONDOMINIUM AND PUD PROJECT INSURANCE
+        # REQUIREMENTS"/"CONDO PROJECTS" sections).
+        docs.append(_doc("Condo Master Policy", "Property", "P1", "HARD-STOP",
+             ["HOA (or an HOA-authorized representative/trustee, if permitted by the "
+              "condo's legal documents) is the named insured",
+              "Covers the building/common areas under an \"all risk\"/\"special form\" "
+              "endorsement, or at minimum a \"broad form\" covered-causes-of-loss policy",
+              "Coverage amount is adequate for full replacement cost of the project",
+              "Not expired -- the earlier of 180 days prior to the note date or the "
+              "policy's own stated property-insurance expiration date"],
+             ["Master property insurance policy required for condominium projects per "
+              "NQMF guidelines"]))
 
     # --- Ticket 4278: documents almost every loan needs ------------------
     # These were asked for on nearly every one of the 4 UAT test loans
@@ -1293,6 +1399,43 @@ def conditional_docs(flags: dict) -> list[dict]:
          ["Every loan with an appraisal requires proof of the borrower's own copy of the "
           "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"]))
 
+    # --- Round-4 UAT (30 Nov 2026): broker/TPO disclosures and the Fraud
+    # Report. These were in ALL FOUR UAT loans' real files -- "every
+    # production disclosure was uploaded" -- but the engine never created
+    # a condition for any of them at all: not a satisfaction-matching
+    # gap like the ones above, a complete absence of any deterministic or
+    # reliable-LLM source. Broker disclosures (Initial LE/Intent to
+    # Proceed/Locked LE) + Fraud Report alone were 16 of the report's 38
+    # total misses; closing them lifts measured recall from 65% to 80%
+    # (the report's own explicitly stated target) on these 4 loans.
+    # TPO-gated (is_wholesale) to match the report's own "(TPO)" labeling
+    # of every one of these conditions.
+    #
+    # "Loan Estimate" intentionally covers both "Initial LE" and "Locked
+    # LE" as ONE condition (same pattern as Bank Statement spanning
+    # multiple statement periods) rather than two separate document
+    # types: Task Tile's own category_id 984 ("Loan Estimate") is the
+    # same category for both the initial and any re-disclosed/locked
+    # copy, and there is no second, distinct category to split them on --
+    # see tools/shared/manifest_parser.py's CATEGORY_ID_TO_DOC_TYPE.
+    if flags["is_wholesale"]:
+        docs.append(_doc("Loan Estimate", "Compliance", "P1", "HARD-STOP",
+             ["Issued within 3 business days of application",
+              "Reflects the loan program, rate, and terms being originated",
+              "Re-disclosed after the rate is locked, if the locked terms "
+              "differ from the initial disclosure"],
+             ["TILA-RESPA requires a Loan Estimate be issued at application and "
+              "re-disclosed if terms change (e.g. at rate lock)"]))
+        docs.append(_doc("Acknowledgement of Intent to Proceed", "Compliance", "P2", "SOFT-STOP",
+             ["Signed and dated by the borrower",
+              "Dated on or after the Loan Estimate it acknowledges"],
+             ["TILA-RESPA requires evidence the borrower affirmatively elected to "
+              "proceed with the transaction after receiving the Loan Estimate"]))
+        docs.append(_doc("Fraud Report", "Compliance", "P1", "HARD-STOP",
+             ["Third-party fraud/identity-verification report covering the subject "
+              "transaction and all borrowers", "No unresolved high-severity alerts"],
+             ["TPO-originated loans require a fraud report on file before approval"]))
+
     if flags["has_wage_or_1099_income"]:
         docs.append(_doc("W-2 or 1099 Tax Transcripts", "Income", "P1", "HARD-STOP",
              ["IRS tax transcripts for the qualifying tax year(s)",
@@ -1317,6 +1460,74 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["IRS-issued EIN document (CP 575, EIN confirmation, or SS-4)",
               "Entity name matches the loan application and vesting documents"],
              ["Multi-member LLCs require an EIN on file per NQMF guidelines"]))
+        # Round-4 UAT (30 Nov 2026): "Entity Guaranty on LLC loans" was
+        # missed on both LLC loans in the report (3 and 4) -- entirely
+        # dependent on the per-module LLM, same gap the rest of this
+        # is_llc block already closed for Articles of Organization/EIN.
+        # Guideline-grounded (data/guidelines.md's "Personal Guaranty"
+        # section): NOT required only when every member signs the Note
+        # both personally AND as a member of the entity on the mortgage;
+        # otherwise required from all borrowers, with an extra rule for
+        # any non-borrower member holding >=50% ownership. That signing
+        # arrangement isn't a signal this engine has (it's decided at
+        # closing, not on the loan file at this stage), so this is floored
+        # as a SOFT-STOP review item rather than a HARD-STOP, with the
+        # guideline's own carve-out spelled out in the reason so a reviewer
+        # can quickly confirm whether it actually applies.
+        docs.append(_doc("Entity Guaranty", "Compliance", "P2", "SOFT-STOP",
+             ["Executed by all borrowers (or, if any non-borrower member holds 50% or "
+              "greater ownership in the entity, by that member as well)",
+              "References the final terms on the loan",
+              "Not required if every member instead signs the Note personally AND as a "
+              "member of the entity on the mortgage"],
+             ["Personal Guaranty is required for LLC-vested loans unless every member "
+              "signs the Note both individually and as a member of the entity"]))
+
+    if flags.get("has_gift"):
+        # Round-4 UAT (30 Nov 2026): "Gift" missed on loans 1 and 2 --
+        # _GIFT_DOCS (above) only ever SUPPRESSES a gift-letter request the
+        # LLM happened to draft when has_gift is False; nothing ever
+        # deterministically floors one when has_gift IS True, so it was
+        # entirely dependent on the per-module LLM noticing the gift
+        # indicator on its own, which it consistently didn't. Guideline-
+        # grounded (data/guidelines.md's "Gift Documentation Requirements"
+        # + "Verifying Donor Ability and Transfer of the Gift Funds").
+        docs.append(_doc("Gift Letter", "Assets", "P1", "HARD-STOP",
+             ["Donor's name, address, phone, and relationship to borrower "
+              "(relative, spouse, or domestic partner)",
+              "Dollar amount of the gift",
+              "Donor's statement that no repayment is expected",
+              "Donor is not, and has no affiliation with, the builder, developer, real "
+              "estate agent, or any other interested party to the transaction"],
+             ["Gift funds detected in the asset documentation -- a signed gift letter is "
+              "required per NQMF guidelines"]))
+        docs.append(_doc("Gift Funds Verification", "Assets", "P1", "SOFT-STOP",
+             ["Evidence the funds are in the donor's account, or evidence of transfer "
+              "into the borrower's account (donor check + borrower deposit slip, donor "
+              "withdrawal slip + borrower deposit slip, donor check to the closing agent, "
+              "wire transfer evidence, or a settlement statement showing receipt)"],
+             ["Donor ability and transfer of gift funds must be verified per NQMF "
+              "guidelines"]))
+
+    if flags.get("is_permanent_resident"):
+        # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card"
+        # missed -- entirely dependent on the per-module LLM, which never
+        # proposed it. Guideline-grounded (data/guidelines.md's
+        # "PERMANENT RESIDENT ALIENS" section): acceptable evidence is an
+        # unexpired I-551 Permanent Resident Card (Green Card), a
+        # 10-year I-551 that hasn't expired, a 2-year conditional I-551
+        # paired with a Form I-751 when expiring within 90 days, or an
+        # unexpired foreign passport carrying the specific I-551 stamp.
+        docs.append(_doc("Permanent Resident Card", "Cross-Cutting", "P1", "HARD-STOP",
+             ["I-551 Permanent Resident Card (Green Card) with no expiration date, OR",
+              "I-551 Permanent Resident Card issued for 10 years that has not expired, OR",
+              "I-551 Conditional Permanent Resident Card (2-year) accompanied by Form "
+              "I-751 requesting removal of conditions when expiring within 90 days of "
+              "the 2-year conditional expiration, OR",
+              "Unexpired foreign passport bearing an unexpired 'Processed for I-551' "
+              "stamp evidencing lawful permanent residence"],
+             ["Borrower's citizenship is Permanent Resident Alien -- evidence of lawful "
+              "permanent residency is required per NQMF guidelines"]))
 
     if flags.get("appraisal_different_lender"):
         docs.append(_doc("Appraisal Transfer Letter", "Property", "P1", "HARD-STOP",
@@ -1410,7 +1621,7 @@ _LARGE_DEPOSIT_DOCS = {
 }
 _GIFT_DOCS = {
     "gift", "gift letter", "gift funds", "gift letter and donor documentation",
-    "gift funds documentation",
+    "gift funds documentation", "gift funds verification",
 }
 # Verification of existing mortgage payment history — only relevant when the
 # borrower has an existing mortgage (owns other property, or is refinancing).
@@ -1525,7 +1736,8 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
         elif dt in _GIFT_DOCS and not flags["has_gift"]:
             drop = True
         elif (dt in _VOM_DOCS and not flags["has_reo"]
-              and not flags["is_refinance"]):
+              and not flags["is_refinance"]
+              and flags.get("current_residence_basis") != "own"):
             drop = True
         elif dt in _VOD_DOCS and flags["has_asset_statement"]:
             drop = True
