@@ -400,6 +400,105 @@ before this batch — +34 new tests across the three ticket-specific files).
   kind of real-data confirmation this fixture was originally chosen for but
   couldn't reach before this fix.
 
+## 30 Nov 2026 addendum — Round-4 UAT (4 production loans at Clear to Close)
+
+Source report: *"Predicted Conditions engine: four new loans, full file at Clear
+to Close (UAT, 29-30 Nov 2026)"* — loans 90000108527-530, copied in at Clear to
+Close with their whole file. Across the 127 conditions graded, only **11%** were
+"document linked AND every characteristic ticked" (target: half); see
+`docs/ocr-auditor-agent-spec.md`'s "Second confirmed case" section for the
+12-conditions-linked-but-nothing-ticked breakdown that motivated the separate
+OCR Auditor Agent design.
+
+This addendum covers only the deterministic engine-side fixes applied in
+response to the report's category-mapping, duplicate-naming, and over-ask
+findings (6 commits, `8e9dea1`..`e2dca82`). It does **not** address the report's
+core "linked but 0 characteristics ticked" finding — that's a
+satisfaction-grading-depth problem (same family as PC-05) that reading the
+sparse `metadata` template structurally cannot close; only full OCR text can,
+per the separate design spec.
+
+**Category-mapping gaps (3, confirming ticket 4278's guessed aliases against the
+real report):**
+- Title Company E&O Insurance: real category name "Insurance for E&O" /
+  "Insurance for Error and Omissions" (category_id 1473).
+- Appraisal Delivery Confirmation: real category name "Certified Report Delivery
+  Confirmation" (category_id 2142).
+- Title Invoice: had no alias entry at all — added "Title Fee Sheet" /
+  "Smart Fee", the single most-repeated finding in the report (4 of 4 loans).
+
+**Duplicate-condition-name variants (7) collapsed onto their real canonical
+type:** EIN/Federal EIN, W2/W2 2 Years, Paystub/Paystubs 30 Days,
+Valid Id/Government-Issued Photo ID, Bank Statement/Bank Statements 12,
+ITIN/Itin Approval Letter, Ownership Interest Certification/Proof Ownership.
+Also hardened `_get_aliases()` so alias expansion works regardless of which
+synonym survives merge/dedup as the literal `document_type`.
+
+**Rental Agreement over-ask (loan 3):** no longer injected unconditionally for
+every non-owner-occupied loan — only when the loan actually qualifies on
+rental/DSCR income.
+
+**3 new TPO/wholesale-gated conditions** (zero prior deterministic source, 16 of
+the report's 38 missed underwriter conditions): Loan Estimate (Initial +
+Locked), Acknowledgement of Intent to Proceed, Fraud Report.
+
+**EMD Check amount cross-check (SBIQ-4276/4277):** both purchase loans had EMD
+Check graded wrong — loan 1 linked the wrong document (a rent-payment
+screenshot) with 0/4 characteristics met while the real $106,000 proof sat
+unlinked; loan 2 was a genuine false pass ("2 of 2 met") on documents that
+didn't show the real $66,000 figure. Fixed by parsing the loan's own
+authoritative deposit amount (`_extract_earnest_money()`, new MISMO
+`PURCHASE_CREDIT`/`EarnestMoney` parsing) and using it to (a) re-rank
+same-category document matches toward whichever one's extracted fields
+actually contain the deposit amount, and (b) deterministically revert an
+already-granted "satisfied" verdict back to open when the amount isn't
+actually present in the matched document's content. Follow-up: the real-world
+`montes` fixture has a `PURCHASE_CREDIT` entry with no `PurchaseCreditType` tag
+at all — extended to treat a single untyped, not-otherwise-typed entry as
+earnest money.
+
+**Form 1099-NEC business-ownership backstop:** live e2e against the
+just-deployed EMD fix (on `montes`) found the LLM marking both of 1099-NEC's
+business-ownership eligibility specs "satisfied" while its own stated reason
+admitted the opposite. Confirmed independently determinable from the loan's
+own `self_employed`-by-income-source flag matching the 1099's payer name;
+added a revert-only backstop (never adds a "satisfied" verdict on its own).
+
+**2 confirmed linking bugs + 2 new guideline-grounded doc types (Group C/E):**
+- Title Commitment wrong link (loan 4): `CATEGORY_ID_TO_DOC_TYPE` mapped Deed of
+  Trust/Grant Deed to the same `doc_type` bucket as a real Preliminary Report,
+  so a recorded Deed of Trust satisfied the Title Commitment condition instead
+  of the genuine title report. Gave Deed of Trust/Grant Deed their own
+  `doc_type` values.
+- Proof Self Employment (loan 3): added a `_DOCTYPE_EVIDENCE_ALIASES` entry
+  recognizing "Business License" as evidence, confirmed from the same loan's
+  own correctly-linked Business License condition.
+- New doc types: Permanent Resident Card (gated on citizenship), Condo Master
+  Policy (gated on `is_condo`).
+
+Also Group A: Asset Statement Reserves / Proof of Reserves aliased into the
+bank-statement bucket; Wage and Income Transcript aliased into w-2/1099 tax
+transcripts; plus a universal (occupancy-independent) housing-history floor
+(VOR/Rent-Free Letter/VOM keyed on the current residence's confirmed
+`BorrowerResidencyBasisType`) that closes a miss on owner-occupied loans the
+old `is_noo`-only VOR trigger never caught.
+
+**Tests:** 99 new tests across these 6 commits in
+`tests/test_pc_accuracy_round4_fixes.py`. Full suite as of `e2dca82`: 445
+passed, 48 skipped, 0 new failures (8 pre-existing/unrelated
+`test_sequential_tool_node.py` failures, unchanged).
+
+**Not addressed by this round:** the report's core "document linked, 0-or-few
+characteristics ticked" finding on Title Company Wiring Instructions, Property
+Tax Certificate, UCDP SSR, Title Invoice, Title Commitment, Borrowers
+Authorization, and Business License (12 conditions — see
+`docs/ocr-auditor-agent-spec.md`). Several state-flag-gated document types
+investigated this round (Broker fee agreement, Alt Doc Expense Letter, Initial
+CD Request, 1007 on bank-statement loans, Evidence of Primary Residence) were
+deliberately **not** implemented — guideline support was too thin or would risk
+re-creating a duplicate-condition-name problem (see inline code comments /
+commit `e2dca82`).
+
 **Deferred / not addressed (same ticket text, explicitly out of scope for this
 batch):** period-set "names the missing month" naming enhancement (4276); the
 Note's pre-closing cross-document check (4277); explicit "not verified"
