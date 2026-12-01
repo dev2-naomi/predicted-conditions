@@ -90,6 +90,22 @@ _DOCTYPE_EVIDENCE_ALIASES: dict[str, set[str]] = {
         "bank statement", "bank_statement",
         "investment account statement", "brokerage statement",
     },
+    # Round-4 UAT (30 Nov 2026, loan 3): "Proof Self Employment" (an
+    # LLM-originated condition name, not yet in any canonical dict) was
+    # "in the file, not linked" -- the report names its evidence as "a tax
+    # preparer's letter confirms self-employment since 2023, and a
+    # Secretary of State record shows the business active." The Secretary
+    # of State record's real Task Tile category is confirmed (not
+    # guessed) from the SAME loan's own correctly-linked "Business
+    # License" condition, whose detail line says the engine "linked the
+    # Secretary of State registration of the borrower's business, showing
+    # it active" -- i.e. that record's real category IS "Business
+    # License". The tax preparer's letter's own real category is not named
+    # in the report (unlike this one), so it is deliberately left
+    # unaliased here rather than guessed.
+    "proof self employment": {
+        "business license",
+    },
 }
 
 _DOCTYPE_ALIASES: dict[str, set[str]] = {

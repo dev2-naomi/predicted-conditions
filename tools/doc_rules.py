@@ -150,6 +150,19 @@ def derive_flags(ss: dict) -> dict:
     citizenship_raw = str(app.get("citizenship") or app.get("Citizenship") or "").strip().lower()
     is_itin = "itin" in citizenship_raw or any("itin" in lbl for lbl in income_labels)
     is_foreign_national = "foreign" in citizenship_raw and "non-foreign" not in citizenship_raw
+    # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card" missed --
+    # real, confirmed eligibility-engine field value (application_data.
+    # Citizenship, confirmed "US Citizen" on 4 local fixtures via
+    # tools/shared/xml_parser.py's _CITIZENSHIP_MAP, which also confirms
+    # the real MISMO-sourced friendly string is "Permanent Resident" for
+    # PermanentResidentAlien). Guideline-grounded (data/guidelines.md's
+    # "PERMANENT RESIDENT ALIENS" section). "non-permanent resident"
+    # contains "permanent resident" as a substring, so it must be excluded
+    # explicitly, same pattern as is_foreign_national/non-foreign above.
+    is_permanent_resident = (
+        "permanent resident" in citizenship_raw
+        and "non-permanent resident" not in citizenship_raw
+    )
 
     # LLC/entity-vesting flag — drives canonical_doc_specs.json's
     # "entity_type=LLC" conditions on the "operating or partnership
@@ -226,6 +239,7 @@ def derive_flags(ss: dict) -> dict:
         "is_self_employed_borrower": is_self_employed_borrower,
         "is_itin": is_itin,
         "is_foreign_national": is_foreign_national,
+        "is_permanent_resident": is_permanent_resident,
         "is_llc": is_llc,
         "has_reo": total_props > 0,
         "has_large_deposits": bool(assets.get("has_large_deposit_flags")),
@@ -1329,6 +1343,22 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["HOA budget and financials", "Owner-occupancy ratio", "Litigation and insurance status",
               "Delinquent-dues percentage"],
              ["Condominium project review required for condo property types"]))
+        # Round-4 UAT (30 Nov 2026, loan 2, NY condo): "Condo Master
+        # Policy" missed -- distinct from the Condo PUD Questionnaire
+        # above (that's the HOA project-eligibility review; this is the
+        # HOA's own insurance policy). Guideline-grounded (data/
+        # guidelines.md's "CONDOMINIUM AND PUD PROJECT INSURANCE
+        # REQUIREMENTS"/"CONDO PROJECTS" sections).
+        docs.append(_doc("Condo Master Policy", "Property", "P1", "HARD-STOP",
+             ["HOA (or an HOA-authorized representative/trustee, if permitted by the "
+              "condo's legal documents) is the named insured",
+              "Covers the building/common areas under an \"all risk\"/\"special form\" "
+              "endorsement, or at minimum a \"broad form\" covered-causes-of-loss policy",
+              "Coverage amount is adequate for full replacement cost of the project",
+              "Not expired -- the earlier of 180 days prior to the note date or the "
+              "policy's own stated property-insurance expiration date"],
+             ["Master property insurance policy required for condominium projects per "
+              "NQMF guidelines"]))
 
     # --- Ticket 4278: documents almost every loan needs ------------------
     # These were asked for on nearly every one of the 4 UAT test loans
@@ -1478,6 +1508,26 @@ def conditional_docs(flags: dict) -> list[dict]:
               "wire transfer evidence, or a settlement statement showing receipt)"],
              ["Donor ability and transfer of gift funds must be verified per NQMF "
               "guidelines"]))
+
+    if flags.get("is_permanent_resident"):
+        # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card"
+        # missed -- entirely dependent on the per-module LLM, which never
+        # proposed it. Guideline-grounded (data/guidelines.md's
+        # "PERMANENT RESIDENT ALIENS" section): acceptable evidence is an
+        # unexpired I-551 Permanent Resident Card (Green Card), a
+        # 10-year I-551 that hasn't expired, a 2-year conditional I-551
+        # paired with a Form I-751 when expiring within 90 days, or an
+        # unexpired foreign passport carrying the specific I-551 stamp.
+        docs.append(_doc("Permanent Resident Card", "Cross-Cutting", "P1", "HARD-STOP",
+             ["I-551 Permanent Resident Card (Green Card) with no expiration date, OR",
+              "I-551 Permanent Resident Card issued for 10 years that has not expired, OR",
+              "I-551 Conditional Permanent Resident Card (2-year) accompanied by Form "
+              "I-751 requesting removal of conditions when expiring within 90 days of "
+              "the 2-year conditional expiration, OR",
+              "Unexpired foreign passport bearing an unexpired 'Processed for I-551' "
+              "stamp evidencing lawful permanent residence"],
+             ["Borrower's citizenship is Permanent Resident Alien -- evidence of lawful "
+              "permanent residency is required per NQMF guidelines"]))
 
     if flags.get("appraisal_different_lender"):
         docs.append(_doc("Appraisal Transfer Letter", "Property", "P1", "HARD-STOP",

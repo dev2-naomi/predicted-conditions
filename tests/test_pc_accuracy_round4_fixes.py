@@ -978,3 +978,110 @@ class TestUniversalHousingHistory:
         docs = _floor_and_conditional(flags)
         vor_count = sum(1 for d in docs if d["document_type"] == "Verification of Rent")
         assert vor_count == 1
+
+
+class TestDeedOfTrustAndGrantDeedNoLongerMatchTitleCommitment:
+    """Round-4 UAT (loan 4, SBIQ-4276): a Deed of Trust and a Grant Deed
+    both carried manifest_parser.py's CATEGORY_ID_TO_DOC_TYPE bucket
+    "title_commitment" (categories 171/180), the SAME doc_type as a real
+    Preliminary Report (category 194) -- since _find_all_submitted_docs
+    matches on doc_type as well as name, a recorded Deed of Trust in a
+    Clear-to-Close file got linked to the Title Commitment condition
+    instead of the genuine preliminary title report(s), which were left
+    unlinked. Fixed by giving 171/180 their own doc_type values."""
+
+    def test_deed_of_trust_doc_type_no_longer_matches_title_commitment(self):
+        sdoc = _submitted("Deed of Trust", doc_type="deed_of_trust")
+        assert _find_all_submitted_docs("Title Commitment", [sdoc]) == []
+
+    def test_grant_deed_doc_type_no_longer_matches_title_commitment(self):
+        sdoc = _submitted("Grant Deed", doc_type="grant_deed")
+        assert _find_all_submitted_docs("Title Commitment", [sdoc]) == []
+
+    def test_preliminary_report_still_matches_title_commitment(self):
+        """Negative control: the real evidence must still work."""
+        sdoc = _submitted("Preliminary Report", doc_type="title_commitment")
+        assert len(_find_all_submitted_docs("Title Commitment", [sdoc])) == 1
+
+    def test_manifest_parser_category_map_assigns_distinct_doc_types(self):
+        from tools.shared.manifest_parser import CATEGORY_ID_TO_DOC_TYPE
+        assert CATEGORY_ID_TO_DOC_TYPE[171] == "deed_of_trust"
+        assert CATEGORY_ID_TO_DOC_TYPE[180] == "grant_deed"
+        assert CATEGORY_ID_TO_DOC_TYPE[194] == "title_commitment"
+
+    def test_when_both_deed_of_trust_and_preliminary_report_submitted_only_prelim_links(self):
+        """Realistic loan-4-shaped scenario: a recorded Deed of Trust AND
+        the genuine preliminary title report are both in the file -- only
+        the real preliminary report should satisfy Title Commitment."""
+        docs = [
+            _submitted("Deed of Trust", doc_type="deed_of_trust"),
+            _submitted("Preliminary Report", doc_type="title_commitment"),
+        ]
+        matches = _find_all_submitted_docs("Title Commitment", docs)
+        assert len(matches) == 1
+        assert matches[0]["name"] == "Preliminary Report"
+
+
+class TestProofSelfEmploymentEvidenceAlias:
+    """Round-4 UAT (loan 3): the Secretary of State record evidencing
+    'Proof Self Employment' is confirmed (via the same loan's correctly-
+    linked Business License condition) to be filed under Task Tile
+    category 'Business License'."""
+
+    def test_business_license_counts_as_proof_self_employment_evidence(self):
+        sdoc = _submitted("Business License", doc_type="business_license")
+        matches = _find_all_submitted_docs("Proof Self Employment", [sdoc])
+        assert len(matches) == 1
+
+    def test_unrelated_category_does_not_match(self):
+        sdoc = _submitted("Credit Report", doc_type="credit_report")
+        assert _find_all_submitted_docs("Proof Self Employment", [sdoc]) == []
+
+
+class TestPermanentResidentCardDocument:
+    """Round-4 UAT (loan 2): 'Permanent Resident Card' missed -- real
+    confirmed eligibility-engine citizenship field value is "Permanent
+    Resident" (see tools/shared/xml_parser.py's _CITIZENSHIP_MAP)."""
+
+    def test_permanent_resident_citizenship_adds_the_document(self):
+        ss = _ss(_eligibility_data={"application_data": {"Citizenship": "Permanent Resident"}})
+        flags = derive_flags(ss)
+        assert flags["is_permanent_resident"] is True
+        docs = _floor_and_conditional(flags)
+        assert "Permanent Resident Card" in _types(docs)
+
+    def test_us_citizen_does_not_get_the_document(self):
+        ss = _ss(_eligibility_data={"application_data": {"Citizenship": "US Citizen"}})
+        flags = derive_flags(ss)
+        assert flags["is_permanent_resident"] is False
+        docs = _floor_and_conditional(flags)
+        assert "Permanent Resident Card" not in _types(docs)
+
+    def test_non_permanent_resident_does_not_get_the_document(self):
+        """'Non-Permanent Resident' contains 'permanent resident' as a
+        literal substring -- must not false-positive."""
+        ss = _ss(_eligibility_data={"application_data": {"Citizenship": "Non-Permanent Resident"}})
+        flags = derive_flags(ss)
+        assert flags["is_permanent_resident"] is False
+        docs = _floor_and_conditional(flags)
+        assert "Permanent Resident Card" not in _types(docs)
+
+
+class TestCondoMasterPolicyDocument:
+    """Round-4 UAT (loan 2, NY condo): 'Condo Master Policy' missed --
+    distinct from the pre-existing 'Condo PUD Questionnaire' (project
+    eligibility review vs. the HOA's own insurance policy)."""
+
+    def test_condo_property_gets_master_policy(self):
+        flags = _flags(property={"property_type": "Condo"})
+        assert flags["is_condo"] is True
+        docs = _floor_and_conditional(flags)
+        types = _types(docs)
+        assert "Condo Master Policy" in types
+        assert "Condo PUD Questionnaire" in types
+
+    def test_single_family_does_not_get_master_policy(self):
+        flags = _flags(property={"property_type": "Single Family"})
+        assert flags["is_condo"] is False
+        docs = _floor_and_conditional(flags)
+        assert "Condo Master Policy" not in _types(docs)

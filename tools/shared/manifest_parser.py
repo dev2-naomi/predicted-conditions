@@ -123,9 +123,26 @@ CATEGORY_ID_TO_DOC_TYPE: dict[int, str] = {
     993:  "other",          # Replacement Cost Estimate
 
     # Title / Closing
-    171:  "title_commitment",   # Deed of Trust
-    180:  "title_commitment",   # Grant Deed
-    194:  "title_commitment",   # Preliminary Report
+    # Round-4 UAT (30 Nov 2026, loan 4): 171 and 180 previously also mapped
+    # to "title_commitment" -- this made every submitted Deed of Trust /
+    # Grant Deed count as valid evidence for the Title Commitment
+    # document_request (tools/merger_tools.py's satisfaction-matching keys
+    # off doc_type, not just the display name), since both documents
+    # legitimately carry the shared "title_commitment" string. On a
+    # Clear-to-Close file (where the Deed of Trust has been recorded) this
+    # let the engine link the Deed of Trust/Grant Deed instead of the real
+    # preliminary title report(s), which were left unlinked (SBIQ-4276).
+    # Deed of Trust and Grant Deed have had no document_request of their
+    # own since the 19 Nov closing-stage-doc fix (they're unconditionally
+    # suppressed by doc_rules.py's apply_negative_gates -- see
+    # tests/test_closing_stage_doc_suppression.py), so there is no
+    # legitimate reason for either to satisfy ANY current document_request;
+    # giving them their own doc_type values (rather than "other", which
+    # would risk them silently matching a different request via some
+    # future "other"-keyed alias) makes that explicit.
+    171:  "deed_of_trust",     # Deed of Trust
+    180:  "grant_deed",        # Grant Deed
+    194:  "title_commitment",  # Preliminary Report
     1484: "mortgage_note",      # Mortgage Note
     1508: "other",              # Other Title Related Documentation
     200:  "purchase_contract",
