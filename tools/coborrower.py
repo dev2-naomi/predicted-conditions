@@ -300,7 +300,12 @@ def _elig_name(elig: dict, first_key: str, last_key: str) -> str | None:
 
 
 def _xml_borrower_names(state: dict) -> list[str]:
-    raw = state.get("loan_file_xml") or ""
+    # 2026-12 input split: mismo_xml is the dedicated real-MISMO-XML field
+    # now; loan_file_xml is routinely the flat/formatted JSON shape (which
+    # never carries borrower names) going forward. Still fall back to
+    # loan_file_xml for callers from before the split that may still send
+    # raw XML there.
+    raw = state.get("mismo_xml") or state.get("loan_file_xml") or ""
     if not isinstance(raw, str) or not raw.strip():
         return []
     try:

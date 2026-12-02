@@ -79,7 +79,22 @@ def _last_value(old: Any, new: Any) -> Any:  # noqa: ARG001
 
 class PredictiveConditionsState(TypedDict, total=False):
     # ---- Input fields ----
-    loan_file_xml: str                # MISMO XML — primary input
+    # 2026-12 input split: these used to be ONE either/or field (auto-
+    # detected as flat JSON vs. real XML text). Callers now send both, as
+    # two separate fields -- see tools.shared.xml_parser.build_loan_profile
+    # for the merge contract. loan_file_xml alone still auto-detects real
+    # XML text for backward compatibility with callers from before the
+    # split.
+    loan_file_xml: str                # Formatted/flat loan-data JSON object (FICO, LTV,
+                                       # CLTV, DTI/DSCR, loan amount, property value/type,
+                                       # occupancy, purpose, channel, citizenship,
+                                       # state/county, loan type, Incomes array). Canonical
+                                       # source for those fields whenever both inputs are
+                                       # present.
+    mismo_xml: str                    # Real MISMO XML loan export, when available — richer
+                                       # borrower identity, liabilities, declarations, owned
+                                       # properties, housing expenses, etc. that the flat
+                                       # JSON shape never carries. Optional.
     manifest_json: str                # Raw manifest JSON (document inventory from extraction)
     eligibility_json: str             # Raw eligibility engine output JSON
     current_program: str              # Optional plain string naming the loan's CURRENT,

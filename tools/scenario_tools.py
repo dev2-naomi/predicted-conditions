@@ -23,7 +23,7 @@ from langgraph.types import Command
 from typing_extensions import Annotated
 
 from tools.shared.manifest_parser import parse_manifest_from_string
-from tools.shared.xml_parser import parse_mismo_xml, xml_to_loan_profile
+from tools.shared.xml_parser import build_loan_profile, parse_mismo_xml
 
 
 # ---------------------------------------------------------------------------
@@ -321,14 +321,29 @@ def parse_loan_file(
     state: Annotated[dict, InjectedState] = None,
 ) -> Command:
     """
-    Parse the MISMO XML loan file and produce a loan profile JSON.
-    The XML is dynamically parsed and converted into a structured profile
-    (same shape as sample_case.json) plus supplemental data (liabilities,
-    declarations, housing expenses, etc.) that the profile shape doesn't
-    accommodate.
+    Parse the loan file input(s) and produce a loan profile JSON.
+
+    Two input fields are supported (2026-12 input split — see
+    tools.shared.xml_parser.build_loan_profile for the full merge
+    contract):
+      - loan_file_xml: the formatted/flat loan-data JSON object (FICO, LTV,
+        CLTV, DTI/DSCR, loan amount, property value/type, occupancy,
+        purpose, channel, citizenship, state/county, loan type, Incomes
+        array). For backward compatibility, may also still be raw MISMO
+        XML text (auto-detected), for callers from before the split.
+      - mismo_xml: the real MISMO XML loan export, when available —
+        supplies borrower identity, liabilities, declarations, housing
+        expenses, owned properties, etc. that the flat JSON never carries.
+
+    When both are present, the canonical eligibility fields always come
+    from loan_file_xml; everything else (and all XML-only supplemental
+    data) comes from mismo_xml. Either field may be omitted.
     """
-    xml_content = (state or {}).get("loan_file_xml", "")
-    if not xml_content:
+    s = state or {}
+    loan_file_xml = s.get("loan_file_xml", "")
+    mismo_xml = s.get("mismo_xml", "")
+
+    if not loan_file_xml and not mismo_xml:
         return Command(update={
             "scenario_summary": {
                 "_loan_profile": {"metadata": {}},
@@ -336,13 +351,14 @@ def parse_loan_file(
                 "_parsed_xml": {},
             },
             "messages": [ToolMessage(
-                "No loan_file_xml provided. Continuing with empty XML profile; "
-                "data will be populated from eligibility JSON and/or manifest.",
+                "No loan_file_xml or mismo_xml provided. Continuing with "
+                "empty loan profile; data will be populated from "
+                "eligibility JSON and/or manifest.",
                 tool_call_id=tool_call_id,
             )],
         })
 
-    profile = xml_to_loan_profile(xml_content)
+    profile = build_loan_profile(loan_file_xml, mismo_xml)
 
     if "parse_error" in profile:
         return Command(update={
@@ -364,8 +380,19 @@ def parse_loan_file(
     borrower = meta.get("borrower", {})
     name = _build_borrower_name(borrower)
 
-    # Also store raw parsed XML for backward compatibility
-    parsed = parse_mismo_xml(xml_content)
+    # Also store the full raw MISMO extraction for backward compatibility /
+    # inspect_raw_xml_data — prefer the real XML (mismo_xml) when present,
+    # falling back to loan_file_xml for pre-split callers that still send
+    # raw XML there. Guard on isinstance(str): loan_file_xml is routinely a
+    # dict/flat-JSON-string now (not real XML), and parse_mismo_xml expects
+    # XML text — passing it a dict raises TypeError, not the ET.ParseError
+    # it already handles.
+    raw_xml_source = mismo_xml or loan_file_xml
+    parsed = (
+        parse_mismo_xml(raw_xml_source)
+        if isinstance(raw_xml_source, str) and raw_xml_source.strip()
+        else {}
+    )
 
     return Command(update={
         "scenario_summary": {
@@ -374,7 +401,7 @@ def parse_loan_file(
             "_parsed_xml": parsed,
         },
         "messages": [ToolMessage(
-            f"XML parsed and loan profile generated. Borrower: {name}. "
+            f"Loan file parsed and loan profile generated. Borrower: {name}. "
             f"Loan amount: {meta.get('loan_amount')}, LTV: {meta.get('ltv_pct')}, "
             f"Purpose: {meta.get('purpose')}, Occupancy: {meta.get('occupancy')}",
             tool_call_id=tool_call_id,

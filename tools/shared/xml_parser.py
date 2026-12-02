@@ -16,11 +16,18 @@ Public API:
     contract as before, plus ``raw_xml``).
   - ``xml_to_loan_profile(xml_content)`` — returns a dict shaped like
     sample_case.json ``metadata`` with an ``_xml_supplemental`` key for
-    data that doesn't fit the profile shape.
+    data that doesn't fit the profile shape. Single-input entry point —
+    see ``build_loan_profile`` for the two-input (``loan_file_xml`` +
+    ``mismo_xml``) combiner used by callers that may receive both.
+  - ``build_loan_profile(loan_file_xml, mismo_xml)`` — 2026-12 input-split
+    entry point. Combines the formatted/flat loan-data JSON
+    (``loan_file_xml``) with the real MISMO XML export (``mismo_xml``)
+    when both are supplied. See its docstring for the merge contract.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -1443,3 +1450,81 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
         "updated_at": None,
         "deleted_at": None,
     }
+
+
+# ---------------------------------------------------------------------------
+# build_loan_profile — 2026-12 two-input combiner
+# ---------------------------------------------------------------------------
+# Design change: ``loan_file_xml`` and the real MISMO XML export used to be
+# ONE EITHER/OR field (auto-detected as flat loan-data JSON or real XML
+# text -- see ``_try_parse_flat_loan_json`` above). Callers now send BOTH,
+# as two separate fields:
+#   - ``loan_file_xml``  -> the formatted/flat loan-data JSON object (the
+#     ~16 canonical eligibility fields: FICO, LTV, CLTV, DTI/DSCR, loan
+#     amount, property value/type, occupancy, purpose, channel,
+#     citizenship, state/county, loan type, and the "Incomes" array).
+#   - ``mismo_xml``       -> the real MISMO XML loan export -- richer
+#     borrower identity, liabilities, declarations, owned properties,
+#     housing expenses, etc. that the flat JSON shape never carries.
+#
+# Merge rule when both are present: the canonical fields above ALWAYS come
+# from loan_file_xml's JSON value when it supplies one -- real MISMO XML
+# essentially never carries FicoScore/IncomeDocType/Channel/BorrowerType/
+# DSCR, and even for the fields it occasionally does carry (LTV, CLTV,
+# PropertyType, Occupancy, ...), the flat JSON is the deliberately-curated
+# value the caller wants used. Everything else (metadata fields the flat
+# JSON shape never populates, plus the entire ``_xml_supplemental`` block)
+# comes from mismo_xml, since the flat JSON shape is a strict subset and
+# always leaves those at None/empty.
+#
+# Backward compatibility: ``loan_file_xml`` alone still auto-detects flat
+# JSON vs. real XML exactly as before (pre-split callers that only ever
+# sent one field, with real XML text, keep working unchanged). ``mismo_xml``
+# alone (no loan_file_xml) is treated as an XML-only input, equivalent to
+# the old real-XML-in-loan_file_xml case.
+_FLAT_JSON_CANONICAL_METADATA_KEYS = frozenset(_FLAT_JSON_FIELD_MAP.values())
+
+
+def build_loan_profile(loan_file_xml: Any = "", mismo_xml: Any = "") -> Dict[str, Any]:
+    """Combine ``loan_file_xml`` (formatted JSON) and ``mismo_xml`` (real
+    MISMO XML) into a single profile dict. See the module comment just
+    above this function for the full merge contract.
+
+    Behaves exactly like ``xml_to_loan_profile(loan_file_xml)`` when
+    ``mismo_xml`` is empty/absent, and exactly like
+    ``xml_to_loan_profile(mismo_xml)`` when ``loan_file_xml`` is
+    empty/absent -- i.e. a strict superset of the pre-split single-field
+    behavior.
+    """
+    json_profile = xml_to_loan_profile(loan_file_xml) if loan_file_xml else None
+    xml_profile = xml_to_loan_profile(mismo_xml) if mismo_xml else None
+
+    # A parse error on one side shouldn't sink an otherwise-good input on
+    # the other side -- only surface a parse_error if the side we'd
+    # otherwise fall back to is itself absent or also broken.
+    if json_profile is not None and "parse_error" in json_profile:
+        if xml_profile is None or "parse_error" in xml_profile:
+            return json_profile
+        json_profile = None
+    if xml_profile is not None and "parse_error" in xml_profile:
+        xml_profile = None
+
+    if json_profile is not None and xml_profile is None:
+        return json_profile
+    if xml_profile is not None and json_profile is None:
+        return xml_profile
+    if json_profile is None and xml_profile is None:
+        # Neither field was provided at all -- preserve the old "empty
+        # string -> parse_error" behavior callers may rely on.
+        return xml_to_loan_profile(loan_file_xml or mismo_xml or "")
+
+    # Both present and both parsed cleanly -- merge, XML as the richer
+    # base, JSON's canonical fields overriding on top.
+    merged = copy.deepcopy(xml_profile)
+    merged_meta = merged.setdefault("metadata", {})
+    json_meta = json_profile.get("metadata", {})
+    for key in _FLAT_JSON_CANONICAL_METADATA_KEYS:
+        val = json_meta.get(key)
+        if val is not None:
+            merged_meta[key] = val
+    return merged
