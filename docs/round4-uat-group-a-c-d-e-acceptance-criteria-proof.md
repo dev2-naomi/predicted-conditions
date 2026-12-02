@@ -131,6 +131,66 @@ Full regression: **470 passed, 48 skipped, 8 pre-existing/unrelated failures**
 
 ---
 
+## Guideline-reference output field (2 Dec 2026 follow-up)
+
+The user asked whether the pipeline's output could show *where in the
+guidelines* each generated condition came from, since this whole round's
+fixes were explicitly grounded in `data/guidelines.md` and
+`data/conditions_masterlist.json`/`data/doctype_masterlist.json`. It turned
+out there was already an output field reserved for exactly this
+(`guideline_reference`, in `tools/shared/normalize.py`'s `_CANONICAL_FIELDS`)
+— always `""` in practice, since no per-module LLM prompt ever asks for one.
+
+Populated two ways, both additive and non-guessing:
+
+1. **Automatically**, for any of the 35 (of 51) doc types in
+   `data/canonical_doc_specs.json` that have recorded `source_headings` (the
+   `guidelines.md` section names each doc type's specs were originally
+   extracted from) — new `guideline_source_reference()` helper, wired into
+   `apply_guideline_canonicalization()`. Only fills the gap when no module
+   already supplied a real `source_guideline` (same "never overwrite a real
+   value" rule `normalize.py` already uses for that field).
+2. **Explicitly**, via a new `_doc()` `guideline_reference` kwarg, set on
+   the 12 round-4 floor-injected doc types that have no
+   `canonical_doc_specs.json` entry but do have a confirmed MC-id/guideline-
+   section citation from this round's own investigation: NY Closing
+   Attorneys (MC-0586), CA/NJ/IL Broker Fee Agreement (MC-0627/0628/0629),
+   Initial CD Request (MC-0840), FNMA Form 1007 (MC-0013/MC-0740), Condo
+   Master Policy, Alt Doc Expense Letter, Certificate of Occupancy
+   (MC-0678), Tax Estimate (MC-0690), Entity Guaranty, Gift Letter, Gift
+   Funds Verification, Permanent Resident Card.
+
+Every other doc type (the generic eligibility-category template, and any
+floor entry whose grounding wasn't concretely confirmed) correctly keeps
+`guideline_reference == ""` — no citation is fabricated for a source that
+wasn't actually checked.
+
+**Tests**: `TestGuidelineReferenceOutputField` (8 tests). Full regression:
+**478 passed, 48 skipped, 8 pre-existing/unrelated failures** (unchanged
+`test_sequential_tool_node.py` count).
+
+**Live-confirmed** (`90a1390`, deploy green in 3m51s) via `test_cloud.py`
+against the freshly deployed Lambda:
+- **`montes`** — 20 of 35 `final_output.document_requests` carry a real
+  `guideline_reference`, including both the automatic
+  `canonical_doc_specs.json` path (e.g. Credit Report → "CREDIT REPORT;
+  QUALIFYING CREDIT SCORE; ...") and this round's explicit citations (e.g.
+  Initial CD Request → "data/conditions_masterlist.json MC-0840 (...)", CA
+  Broker Fee Agreement → "data/conditions_masterlist.json MC-0627 + ...").
+- **`niccum`** — 11 of 19 document requests carry a real
+  `guideline_reference`, all via the automatic path (this loan's channel/
+  income profile doesn't trigger any of the 12 explicitly-cited round-4
+  types).
+- The remaining document requests on both loans (Loan Estimate,
+  Acknowledgement of Intent to Proceed, Fraud Report, Title Company Wiring
+  Instructions, Property Tax Certificate, Appraisal Delivery Confirmation,
+  UCDP SSR, Borrowers Authorization, Loan Application (1003), Prequal
+  Response Form, W-2 or 1099 Tax Transcripts) correctly stay `""` — these
+  have no `canonical_doc_specs.json` entry and no confirmed citation was
+  attached this round, so none was invented.
+
+---
+
 ## What's still genuinely open after this round
 
 The report's core finding — 12 conditions with a document linked but **zero**
