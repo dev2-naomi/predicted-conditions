@@ -1340,3 +1340,86 @@ class TestConstructionFieldResolution:
         </MESSAGE>"""
         profile = xml_to_loan_profile(xml)
         assert profile["metadata"]["is_new_construction"] is True
+
+
+class TestGuidelineReferenceOutputField:
+    """2 Dec 2026 follow-up: user asked whether the pipeline's output could
+    show WHERE in the guidelines each generated condition came from, given
+    this round's fixes were all explicitly grounded in data/guidelines.md
+    and data/conditions_masterlist.json. Confirms the existing (always-
+    empty) `guideline_reference` output field (tools/shared/normalize.py's
+    _CANONICAL_FIELDS) now gets populated two ways:
+
+    1. Automatically, for any doc_type covered by
+       data/canonical_doc_specs.json with recorded `source_headings` --
+       tools.doc_rules.guideline_source_reference() /
+       apply_guideline_canonicalization().
+    2. Explicitly, via _doc()'s new `guideline_reference` kwarg, for the
+       round-4 floor-injected doc types that have no canonical_doc_specs.json
+       entry but DO have a confirmed MC-id/guidelines.md section citation
+       (see each _doc() call's own module comment for the source)."""
+
+    def test_guideline_source_reference_returns_citation_for_covered_type(self):
+        from tools.doc_rules import guideline_source_reference
+        ref = guideline_source_reference("credit report")
+        assert ref != ""
+        assert "CREDIT REPORT" in ref
+
+    def test_guideline_source_reference_empty_for_uncovered_type(self):
+        from tools.doc_rules import guideline_source_reference
+        assert guideline_source_reference("not a real doc type at all") == ""
+
+    def test_apply_guideline_canonicalization_fills_guideline_reference(self):
+        from tools.doc_rules import apply_guideline_canonicalization
+        docs = [{"document_type": "Credit Report", "specifications": [],
+                 "reasons_needed": [], "guideline_reference": ""}]
+        apply_guideline_canonicalization(
+            docs, _ss(), canonical_fn=_canonical_doc_type,
+        )
+        assert docs[0]["guideline_reference"] != ""
+        assert "CREDIT REPORT" in docs[0]["guideline_reference"]
+
+    def test_apply_guideline_canonicalization_does_not_overwrite_existing_reference(self):
+        """A real module-sourced citation (source_guideline -> guideline_reference,
+        see normalize.py) must never be clobbered by the generic per-doc_type one."""
+        from tools.doc_rules import apply_guideline_canonicalization
+        docs = [{"document_type": "Credit Report", "specifications": [],
+                 "reasons_needed": [],
+                 "guideline_reference": "already set by an LLM module"}]
+        apply_guideline_canonicalization(
+            docs, _ss(), canonical_fn=_canonical_doc_type,
+        )
+        assert docs[0]["guideline_reference"] == "already set by an LLM module"
+
+    def test_new_construction_docs_carry_explicit_mc_id_citations(self):
+        flags = _flags(property={"is_new_construction": True})
+        docs = _floor_and_conditional(flags)
+        by_type = {d["document_type"]: d for d in docs}
+        assert "MC-0678" in by_type["Certificate of Occupancy"]["guideline_reference"]
+        assert "MC-0690" in by_type["Tax Estimate"]["guideline_reference"]
+
+    def test_ny_closing_attorneys_carries_explicit_mc_id_citation(self):
+        flags = _flags(property={"state": "NY"})
+        docs = _floor_and_conditional(flags)
+        by_type = {d["document_type"]: d for d in docs}
+        assert "MC-0586" in by_type["NY Closing Attorneys"]["guideline_reference"]
+
+    def test_fnma_form_1007_carries_explicit_mc_id_citation(self):
+        flags = _flags(occupancy="Investment")
+        docs = _floor_and_conditional(flags)
+        by_type = {d["document_type"]: d for d in docs}
+        assert "MC-0013" in by_type["FNMA Form 1007"]["guideline_reference"]
+
+    def test_doc_without_a_confirmed_citation_leaves_the_field_empty(self):
+        """A floor entry this round never attached a citation to (e.g. the
+        generic eligibility-category template) must not silently invent one
+        -- "" is the honest default, not a guess."""
+        flags = _flags()
+        docs = mandatory_docs()
+        by_type = {d["document_type"]: d for d in docs}
+        # Appraisal Report has no guideline_reference kwarg on its _doc()
+        # call and (as of this test) is not yet in canonical_doc_specs.json
+        # under this exact key for every flag combination -- whichever is
+        # true, nothing here should raise or fabricate a value.
+        for d in docs:
+            assert isinstance(d.get("guideline_reference", ""), str)

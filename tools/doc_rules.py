@@ -1083,6 +1083,7 @@ def _doc(
     specifications: list[str],
     reasons_needed: list[str],
     category_ids: list | None = None,
+    guideline_reference: str = "",
 ) -> dict:
     out = {
         "document_type": document_type,
@@ -1100,6 +1101,19 @@ def _doc(
         # (generate_final_output) with any category ids derived from the
         # manifest documents that ended up satisfying this request.
         out["category_ids"] = [str(c) for c in category_ids if c is not None]
+    if guideline_reference:
+        # Explicit citation for floor-injected document types that aren't
+        # covered by data/canonical_doc_specs.json (apply_guideline_
+        # canonicalization() fills guideline_reference automatically for
+        # the 35 covered types -- this is the manual equivalent for
+        # mandatory_docs()/conditional_docs() entries whose grounding was
+        # confirmed directly against data/conditions_masterlist.json (an
+        # "MC-xxxx" id) or a specific data/guidelines.md section during
+        # this round's "dig more" follow-up, rather than guessed. Only set
+        # where a source was actually confirmed -- left "" (the
+        # _CANONICAL_FIELDS default) for every other floor entry so an
+        # absent citation never implies a false one.
+        out["guideline_reference"] = guideline_reference
     return out
 
 
@@ -1297,7 +1311,9 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Single Family Comparable Rent Schedule completed by the appraiser",
               "Market rent opinion for the subject property"],
              ["Non-owner-occupied transactions require Form 1007 (or 1025 for 2-4 "
-              "units) to establish the subject property's market rent"]))
+              "units) to establish the subject property's market rent"],
+             guideline_reference="data/conditions_masterlist.json MC-0013 (Appraisal: "
+             "1007) and MC-0740 (Property: NOO)"))
         # "Rental Agreement" (the lease) used to be injected here
         # unconditionally for EVERY non-owner-occupied loan, regardless of
         # how the loan actually qualifies. Round-4 UAT (30 Nov 2026) found
@@ -1395,7 +1411,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Not expired -- the earlier of 180 days prior to the note date or the "
               "policy's own stated property-insurance expiration date"],
              ["Master property insurance policy required for condominium projects per "
-              "NQMF guidelines"]))
+              "NQMF guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "CONDOMINIUM AND PUD PROJECT INSURANCE REQUIREMENTS; CONDO PROJECTS"))
 
     # --- Ticket 4278: documents almost every loan needs ------------------
     # These were asked for on nearly every one of the 4 UAT test loans
@@ -1487,7 +1505,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Most recent preliminary Closing Disclosure from the title company",
               "All applicable third-party invoices (appraisal, credit, etc.)"],
              ["TPO/Wholesale transactions require the broker to submit an Initial CD "
-              "Request package before the Closing Disclosure can be issued"]))
+              "Request package before the Closing Disclosure can be issued"],
+             guideline_reference="data/conditions_masterlist.json MC-0840 (WS- Closing: "
+             "Initial CD Request- TO BE COMPLETED BY BROKER)"))
 
     # Round-4 UAT (30 Nov 2026) dig-more item 5: "Broker fee agreement /
     # NY closing attorneys" missed. Two separate, independently-confirmed
@@ -1513,19 +1533,25 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Attorney is on the lender's approved NY Closing Attorney list, or a "
               "completed NY Attorney Approval Form plus the attorney's E&O policy and "
               "wiring instructions were submitted for an attorney not yet on that list"],
-             ["New York requires an approved attorney to close Non-QM loans"]))
+             ["New York requires an approved attorney to close Non-QM loans"],
+             guideline_reference="data/conditions_masterlist.json MC-0586 (NY "
+             "attorney-approval process)"))
     if flags["is_wholesale"] and flags["property_state"] in ("CA", "NJ", "IL"):
         _state_broker_doc_names = {
             "CA": "CA Broker Fee Agreement",
             "NJ": "New Jersey Mortgage Broker Service Agreement Disclosure",
             "IL": "IL Broker Fee Agreement",
         }
+        _state_broker_mc_ids = {"CA": "MC-0627", "NJ": "MC-0628", "IL": "MC-0629"}
         _broker_state = flags["property_state"]
         docs.append(_doc(_state_broker_doc_names[_broker_state], "Compliance", "P2", "SOFT-STOP",
              ["Fully executed by the borrower and the broker",
               "States the exact broker compensation/fee amount for this transaction"],
              [f"{_broker_state} requires a fully executed broker fee/compensation "
-              "agreement disclosure on wholesale-originated loans"]))
+              "agreement disclosure on wholesale-originated loans"],
+             guideline_reference="data/conditions_masterlist.json "
+             f"{_state_broker_mc_ids[_broker_state]} + data/doctype_masterlist.json's "
+             f"state broker/attorney-disclosure matrix ({_broker_state})"))
 
     if flags["has_wage_or_1099_income"]:
         docs.append(_doc("W-2 or 1099 Tax Transcripts", "Income", "P1", "HARD-STOP",
@@ -1557,7 +1583,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "preparer", "States the expense ratio used to determine qualifying income "
               "from the 1099 paid to the borrower's business"],
              ["1099 income paid to the borrower's own business requires an Expense "
-              "Letter to determine qualifying income, per NQMF Alt Doc guidelines"]))
+              "Letter to determine qualifying income, per NQMF Alt Doc guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "IRS FORM 1099 (ALT DOC)"))
 
     # Round-4 UAT (30 Nov 2026) dig-more item 9: "Certificate of
     # Occupancy / Tax Estimate" for new construction. Guideline-grounded,
@@ -1582,14 +1610,20 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Issued by the municipality, when required by the municipality",
               "Confirms the improved property passed final inspection"],
              ["New construction properties require a Certificate of Occupancy when "
-              "the municipality requires one"]))
+              "the municipality requires one"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: NEW "
+             "CONSTRUCTION; data/conditions_masterlist.json MC-0678 (New Construction: "
+             "Certificate of Occupancy Required)"))
         docs.append(_doc("Tax Estimate", "Property", "P1", "HARD-STOP",
              ["Copy of the tax bill", "Estimate from the county (or other acceptable "
               "source) of the taxes on the improved property"],
              ["New construction properties have no assessed tax history yet -- "
               "qualifying taxes must be based on the improved value via a documented "
               "estimate (guideline default: 1.5% of the purchase price if no estimate "
-              "is available)"]))
+              "is available)"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: NEW "
+             "CONSTRUCTION; data/conditions_masterlist.json MC-0690 (New Construction: "
+             "Tax Estimate)"))
 
     if flags["is_llc"]:
         # Operating Or Partnership Agreement is already handled separately
@@ -1629,7 +1663,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Not required if every member instead signs the Note personally AND as a "
               "member of the entity on the mortgage"],
              ["Personal Guaranty is required for LLC-vested loans unless every member "
-              "signs the Note both individually and as a member of the entity"]))
+              "signs the Note both individually and as a member of the entity"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "Personal Guaranty"))
 
     if flags.get("has_gift"):
         # Round-4 UAT (30 Nov 2026): "Gift" missed on loans 1 and 2 --
@@ -1648,14 +1684,18 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Donor is not, and has no affiliation with, the builder, developer, real "
               "estate agent, or any other interested party to the transaction"],
              ["Gift funds detected in the asset documentation -- a signed gift letter is "
-              "required per NQMF guidelines"]))
+              "required per NQMF guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "Gift Documentation Requirements"))
         docs.append(_doc("Gift Funds Verification", "Assets", "P1", "SOFT-STOP",
              ["Evidence the funds are in the donor's account, or evidence of transfer "
               "into the borrower's account (donor check + borrower deposit slip, donor "
               "withdrawal slip + borrower deposit slip, donor check to the closing agent, "
               "wire transfer evidence, or a settlement statement showing receipt)"],
              ["Donor ability and transfer of gift funds must be verified per NQMF "
-              "guidelines"]))
+              "guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "Verifying Donor Ability and Transfer of the Gift Funds"))
 
     if flags.get("is_permanent_resident"):
         # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card"
@@ -1675,7 +1715,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Unexpired foreign passport bearing an unexpired 'Processed for I-551' "
               "stamp evidencing lawful permanent residence"],
              ["Borrower's citizenship is Permanent Resident Alien -- evidence of lawful "
-              "permanent residency is required per NQMF guidelines"]))
+              "permanent residency is required per NQMF guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "PERMANENT RESIDENT ALIENS"))
 
     if flags.get("appraisal_different_lender"):
         docs.append(_doc("Appraisal Transfer Letter", "Property", "P1", "HARD-STOP",
@@ -2595,6 +2637,30 @@ def _resolve_condition(condition: str | None, flags: dict) -> bool:
     return all(results)
 
 
+def guideline_source_reference(doc_type: str) -> str:
+    """Return a human-readable citation of which data/guidelines.md
+    section(s) this canonical doc_type's specifications were extracted
+    from (data/canonical_doc_specs.json's `source_headings`), or "" if
+    this doc_type isn't covered by the guideline-sourced library, or has
+    no recorded headings (35 of 51 entries do as of this writing).
+
+    Surfaced into each document_request's `guideline_reference` output
+    field (see tools/shared/normalize.py's _CANONICAL_FIELDS -- that field
+    already existed, reserved for an LLM-supplied `source_guideline`, but
+    was always empty in practice since no per-module prompt actually asks
+    for one). Added 2 Dec 2026 per user request: "since we are basing it
+    from the guidelines... add additional reference" showing where in the
+    guidelines each generated condition came from."""
+    lib = _load_guideline_specs()
+    entry = lib.get(doc_type)
+    if not entry:
+        return ""
+    headings = entry.get("source_headings")
+    if not headings:
+        return ""
+    return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(headings)
+
+
 def guideline_canonical_specs(doc_type: str, flags: dict) -> list[str] | None:
     """Return the deterministic, guideline-sourced specifications list for
     this canonical doc_type given the current scenario's flags, or None if
@@ -2739,6 +2805,16 @@ def apply_guideline_canonicalization(
                 "and consistent with the loan application"
             ]
         dr["specifications"] = specs
+        # Surface which guidelines.md section(s) this doc_type's
+        # specifications were extracted from — only fills the gap when no
+        # LLM module already supplied one (normalize.py's "source_guideline"
+        # ->"guideline_reference" merge honors the same "don't overwrite a
+        # real value" convention), so a genuinely module-sourced citation
+        # is never clobbered by this generic per-doc_type one.
+        if not dr.get("guideline_reference"):
+            ref = guideline_source_reference(ct)
+            if ref:
+                dr["guideline_reference"] = ref
         # Internal-only field (never reaches final output — see
         # tools/shared/normalize.py's _CANONICAL_FIELDS projection, which
         # intentionally doesn't preserve underscore-prefixed keys) carrying
