@@ -1461,29 +1461,41 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Wiring instructions on title company letterhead",
               "Bank name, routing number, and account number for funds transfer"],
              ["Wholesale transactions require the title company's own wiring instructions "
-              "on file before funds are disbursed"]))
+              "on file before funds are disbursed"],
+             guideline_reference="data/conditions_masterlist.json MC-0773 (Property: "
+             "Title Company Documents (TPO) -- covers both wiring instructions and the "
+             "E&O policy in one condition)"))
         docs.append(_doc("Title Company E&O Insurance", "Title", "P2", "SOFT-STOP",
              ["Current, unexpired Errors & Omissions insurance certificate",
               "Title company name matches the title company handling this transaction"],
              ["Wholesale transactions require evidence the title company carries active "
-              "E&O coverage"]))
+              "E&O coverage"],
+             guideline_reference="data/conditions_masterlist.json MC-0773 (Property: "
+             "Title Company Documents (TPO) -- covers both wiring instructions and the "
+             "E&O policy in one condition)"))
         docs.append(_doc("Closing Protection Letter", "Title", "P1", "HARD-STOP",
              ["Issued by the title insurance underwriter",
               "Names the lender as the party protected",
               "Covers the closing agent handling this transaction"],
              ["Wholesale transactions require a Closing Protection Letter protecting the "
-              "lender against closing-agent errors or fraud"]))
+              "lender against closing-agent errors or fraud"],
+             guideline_reference="data/conditions_masterlist.json MC-0774 (Property: "
+             "Title Company to provide CPL (TPO))"))
         docs.append(_doc("Property Tax Certificate", "Title", "P2", "SOFT-STOP",
              ["Current tax amount and assessed value", "Shows taxes are current (no delinquency)",
               "Property address matches the subject property"],
              ["Wholesale transactions require a property tax certificate confirming the "
-              "subject property's current tax status"]))
+              "subject property's current tax status"],
+             guideline_reference="data/conditions_masterlist.json MC-0754 (Property: "
+             "Property Taxes (TPO))"))
 
     docs.append(_doc("Appraisal Delivery Confirmation", "Property", "P2", "SOFT-STOP",
          ["Evidence the appraisal report was delivered to the borrower",
           "Delivery date on or before closing"],
          ["Every loan with an appraisal requires proof of the borrower's own copy of the "
-          "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"]))
+          "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"],
+         guideline_reference="data/conditions_masterlist.json MC-0016 (Appraisal: "
+         "Appraisal Delivery)"))
 
     # --- Round-4 UAT (30 Nov 2026): broker/TPO disclosures and the Fraud
     # Report. These were in ALL FOUR UAT loans' real files -- "every
@@ -1511,16 +1523,22 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Re-disclosed after the rate is locked, if the locked terms "
               "differ from the initial disclosure"],
              ["TILA-RESPA requires a Loan Estimate be issued at application and "
-              "re-disclosed if terms change (e.g. at rate lock)"]))
+              "re-disclosed if terms change (e.g. at rate lock)"],
+             guideline_reference="data/conditions_masterlist.json MC-0638 (Misc: "
+             "Initial LE (TPO)); MC-0651 (Misc: Locked LE (TPO))"))
         docs.append(_doc("Acknowledgement of Intent to Proceed", "Compliance", "P2", "SOFT-STOP",
              ["Signed and dated by the borrower",
               "Dated on or after the Loan Estimate it acknowledges"],
              ["TILA-RESPA requires evidence the borrower affirmatively elected to "
-              "proceed with the transaction after receiving the Loan Estimate"]))
+              "proceed with the transaction after receiving the Loan Estimate"],
+             guideline_reference="data/conditions_masterlist.json MC-0639 (Misc: "
+             "Intent to Proceed (TPO))"))
         docs.append(_doc("Fraud Report", "Compliance", "P1", "HARD-STOP",
              ["Third-party fraud/identity-verification report covering the subject "
               "transaction and all borrowers", "No unresolved high-severity alerts"],
-             ["TPO-originated loans require a fraud report on file before approval"]))
+             ["TPO-originated loans require a fraud report on file before approval"],
+             guideline_reference="data/conditions_masterlist.json MC-0625 (Misc: "
+             "Fraud Report (TPO))"))
         # Round-4 UAT (30 Nov 2026) dig-more item 7: "Initial CD Request"
         # missing, same TPO-gated family as the 3 disclosures above.
         # Guideline-grounded: data/conditions_masterlist.json's MC-0840
@@ -2734,11 +2752,30 @@ def _resolve_condition(condition: str | None, flags: dict) -> bool:
 
 
 def guideline_source_reference(doc_type: str) -> str:
-    """Return a human-readable citation of which data/guidelines.md
-    section(s) this canonical doc_type's specifications were extracted
-    from (data/canonical_doc_specs.json's `source_headings`), or "" if
-    this doc_type isn't covered by the guideline-sourced library, or has
-    no recorded headings (35 of 51 entries do as of this writing).
+    """Return a human-readable citation of where this canonical doc_type's
+    specifications were extracted from, or "" if this doc_type isn't
+    covered by the guideline-sourced library, or has no recorded citation
+    either way.
+
+    Two citation sources, checked in order:
+    1. `source_headings` -- data/guidelines.md section heading(s), when
+       this doc_type's requirements are genuinely discussed in NQM
+       Funding's own underwriting guidelines text (confirmed by reading
+       the actual section, not just a keyword match -- see the 3 Dec 2026
+       addendum below for which entries were verified this way).
+    2. `source_masterlist_ids` -- data/conditions_masterlist.json MC-####
+       entries, for doc types that are standard closing/legal/IRS forms
+       genuinely NOT discussed in guidelines.md's own text (e.g. Payoff
+       Statement, Form 1040, Balance Sheet, LOE for HOA Dues) but that do
+       have a corresponding masterlist condition -- same citation style
+       already used for CA Broker Fee Agreement / Initial CD Request /
+       FNMA Form 1007's hardcoded guideline_reference values elsewhere in
+       this file.
+
+    Deliberately does NOT fall back to a generic/unconfirmed citation when
+    neither source has a genuine match (e.g. Prequal Response Form, Title
+    Invoice, plain Borrower Authorization) -- fabricating a plausible-
+    looking but unverified citation would be worse than an honest "".
 
     Surfaced into each document_request's `guideline_reference` output
     field (see tools/shared/normalize.py's _CANONICAL_FIELDS -- that field
@@ -2746,15 +2783,23 @@ def guideline_source_reference(doc_type: str) -> str:
     was always empty in practice since no per-module prompt actually asks
     for one). Added 2 Dec 2026 per user request: "since we are basing it
     from the guidelines... add additional reference" showing where in the
-    guidelines each generated condition came from."""
+    guidelines each generated condition came from; extended 3 Dec 2026 per
+    user request to cover every doc type the guideline-sourced library
+    knows about, not just the ones that happened to have headings already."""
     lib = _load_guideline_specs()
     entry = lib.get(doc_type)
     if not entry:
         return ""
     headings = entry.get("source_headings")
-    if not headings:
-        return ""
-    return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(headings)
+    if headings:
+        return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(headings)
+    masterlist_ids = entry.get("source_masterlist_ids")
+    if masterlist_ids:
+        return "; ".join(
+            f"data/conditions_masterlist.json {m['id']} ({m['title']})"
+            for m in masterlist_ids
+        )
+    return ""
 
 
 def guideline_canonical_specs(doc_type: str, flags: dict) -> list[str] | None:

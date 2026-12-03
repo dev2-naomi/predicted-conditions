@@ -1968,7 +1968,9 @@
     ]
   },
   "ucdp ssr": {
-    "source_headings": [],
+    "source_headings": [
+      "APPRAISAL REVIEW PROCESS – 1-4 UNIT RESIDENTIAL PROPERTIES"
+    ],
     "items": [
       {
         "text": "Must be a Fannie Mae Selling System Report (SSR) with a score of 2.5 or less",
@@ -2021,10 +2023,18 @@
           "title commitment"
         ]
       }
+    ],
+    "source_masterlist_ids": [
+      {
+        "id": "MC-0136",
+        "title": "Closing: Payoff"
+      }
     ]
   },
   "deed of trust": {
-    "source_headings": [],
+    "source_headings": [
+      "SIGNATURE REQUIREMENTS – ENTITY VESTING"
+    ],
     "items": [
       {
         "text": "Must be signed/executed by all borrowers holding title",
@@ -2244,6 +2254,12 @@
           "profit and loss"
         ]
       }
+    ],
+    "source_masterlist_ids": [
+      {
+        "id": "MC-0553",
+        "title": "Income: Liquidity/Sch L Blank"
+      }
     ]
   },
   "borrower authorization": {
@@ -2260,7 +2276,9 @@
     ]
   },
   "borrower authorization to sign": {
-    "source_headings": [],
+    "source_headings": [
+      "DOCUMENTATION – ENTITY VESTING"
+    ],
     "items": [
       {
         "text": "Must identify the individual being authorized to sign loan and/or closing documents",
@@ -2281,7 +2299,9 @@
     ]
   },
   "business license": {
-    "source_headings": [],
+    "source_headings": [
+      "VERIFICATION OF SELF- EMPLOYMENT"
+    ],
     "items": [
       {
         "text": "Current, unexpired business license (or equivalent registration) for the borrower's self-employed business",
@@ -2294,7 +2314,9 @@
     ]
   },
   "certificate of good standing": {
-    "source_headings": [],
+    "source_headings": [
+      "DOCUMENTATION – ENTITY VESTING"
+    ],
     "items": [
       {
         "text": "Must be issued by the Secretary of State (or equivalent state authority) for the state in which the entity was formed and/or the state in which the subject property is located",
@@ -2348,7 +2370,9 @@
     ]
   },
   "federal tax id number": {
-    "source_headings": [],
+    "source_headings": [
+      "DOCUMENTATION – ENTITY VESTING"
+    ],
     "items": [
       {
         "text": "Must show the Employer Identification Number (EIN) issued by the IRS for the borrower's business entity",
@@ -2395,6 +2419,12 @@
         "text": "Two years of returns are required unless the program guidelines specifically permit one year",
         "condition": null
       }
+    ],
+    "source_masterlist_ids": [
+      {
+        "id": "MC-0514",
+        "title": "Income: 1040 Tax Transcripts"
+      }
     ]
   },
   "income loe": {
@@ -2425,7 +2455,10 @@
     ]
   },
   "loan application (1003)": {
-    "source_headings": [],
+    "source_headings": [
+      "DOCUMENTATION – ENTITY VESTING",
+      "SIGNATURE REQUIREMENTS – ENTITY VESTING"
+    ],
     "items": [
       {
         "text": "Final signed and dated URLA (Form 1003) for all borrowers",
@@ -2501,6 +2534,12 @@
         "text": "Must identify the subject property address",
         "condition": null
       }
+    ],
+    "source_masterlist_ids": [
+      {
+        "id": "MC-0314",
+        "title": "Credit: HOA Dues"
+      }
     ]
   },
   "prequal response form": {
@@ -2513,7 +2552,9 @@
     ]
   },
   "ownership interest certification": {
-    "source_headings": [],
+    "source_headings": [
+      "DOCUMENTATION – ENTITY VESTING"
+    ],
     "items": [
       {
         "text": "Certifies borrower's percentage of ownership interest in the business",
@@ -2584,7 +2625,9 @@
     ]
   },
   "verification of income": {
-    "source_headings": [],
+    "source_headings": [
+      "VERBAL VERIFICATION OF EMPLOYMENT (VVOE)"
+    ],
     "items": [
       {
         "text": "Must independently confirm the borrower's reported income source, amount, and frequency",
