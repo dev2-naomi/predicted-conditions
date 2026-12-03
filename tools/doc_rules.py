@@ -35,6 +35,28 @@ def derive_flags(ss: dict) -> dict:
     purpose = str(ss.get("purpose") or "").strip().lower()
     program = str(ss.get("program") or "").strip().lower()
     dscr_label = str(ss.get("dscr_label") or "").strip().lower()
+    # dscr_label (scenario_tools.py's meta.get("dscr")) is an LLM-populated
+    # field that can come back empty even on a real DSCR loan (live local
+    # run, round-5 UAT follow-up investigation, 2 Dec 2026, aubrey fixture:
+    # program="Flex Select" + dscr_label="" both missed a loan whose own
+    # income_profile unambiguously said DSCR) -- income_profile is sourced
+    # from the eligibility engine's own income resolution (same field
+    # derive_income_docs() already treats as authoritative, see its
+    # income_doc_label fallback above), so check it too rather than relying
+    # on program/dscr_label alone.
+    income_profile = ss.get("income_profile") or {}
+    income_doc_label = str(income_profile.get("income_doc_label") or "").strip().lower()
+    income_types = income_profile.get("income_types") or []
+    if not isinstance(income_types, list):
+        income_types = [income_types]
+    # Exact (not substring) match against income_types -- mirrors
+    # scenario_tools.py's own is_dscr check for the DTI-replacement logic
+    # (`any(t in ("DSCR", "dscr") for t in income_types)`), which avoids a
+    # "Non-DSCR"-style false positive. income_doc_label's confirmed real
+    # values ("DSCR No Ratio", "DSCR < 1%", "DSCR 1-1.14%", "DSCR > 1.15%",
+    # per that same module's comment) all start with "DSCR" with no
+    # "non-"-prefixed variant, so substring containment is safe there.
+    income_types_dscr = any(str(t).strip().lower() == "dscr" for t in income_types)
     prop = ss.get("property") or {}
     prop_type = str(prop.get("property_type") or "").strip().lower()
     reo = ss.get("reo_summary") or {}
@@ -84,7 +106,10 @@ def derive_flags(ss: dict) -> dict:
         "noo", "investment", "non-owner occupied", "non owner occupied",
         "investor", "investment property",
     )
-    is_dscr = "dscr" in program or "dscr" in dscr_label
+    is_dscr = (
+        "dscr" in program or "dscr" in dscr_label
+        or "dscr" in income_doc_label or income_types_dscr
+    )
 
     # Bank-statement qualification: only true when EVERY income entry is a
     # bank-statement type (protects multi-borrower loans with a full-doc or
@@ -1382,10 +1407,16 @@ def conditional_docs(flags: dict) -> list[dict]:
               "or an existing mortgage being refinanced"]))
 
     if flags["is_dscr"]:
-        docs.append(_doc("Rental Income Calculations Worksheet", "Income", "P1", "HARD-STOP",
-             ["DSCR ratio calculation", "Monthly rental income vs PITIA",
-              "Property cash-flow analysis"],
-             ["DSCR qualification requires a documented rental income calculation"]))
+        # "Rental Income Calculations Worksheet" (the DSCR ratio calc itself)
+        # used to be floored here unconditionally. Round-4 UAT (30 Nov 2026)
+        # AND round-5 UAT (2 Dec 2026, same real DSCR loan both times) both
+        # confirmed this as an over-ask: no underwriter condition, no such
+        # document in the file, not on the loan's Submission Requirements
+        # list, on both rounds. The DSCR ratio is underwriting's own
+        # internal work product computed FROM the lease/market-rent
+        # schedule below, not a separate document a borrower submits --
+        # removed. See _DSCR_SUPPRESSED (this also drops any LLM-freeform
+        # version of the same request, not just this floor).
         docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
              ["Current executed lease or market rent schedule (Form 1007/1025)",
               "Monthly rent amount"],
@@ -1753,6 +1784,27 @@ _DSCR_SUPPRESSED = {
     # (engine accuracy report, 17 Nov 2026, PC-02): predicted on 511 with
     # zero requirements (no document in the file, underwriter never asked).
     "irs 4506-c authorization", "4506-c", "4506c",
+    # NOTE: "Rental Income Calculations Worksheet" is deliberately NOT in
+    # this set. Round-5 UAT (2 Dec 2026) showed it's an over-ask on a DSCR
+    # *refinance* (loan 4: "no underwriter condition, no such worksheet in
+    # the file, not on the Submission Requirements list") but a correct,
+    # underwriter-backed prediction on a DSCR *purchase* (loan 2: not
+    # flagged wrong at all -- counted under "right"). See
+    # _DSCR_REFINANCE_SUPPRESSED below, gated on is_dscr AND is_refinance
+    # together, instead of blanket-suppressing it for every DSCR loan.
+}
+
+# Suppressed only for DSCR REFINANCE loans specifically (not DSCR purchase —
+# see the note on _DSCR_SUPPRESSED above for why these two must stay apart).
+_DSCR_REFINANCE_SUPPRESSED = {
+    # Round-4/round-5 UAT (30 Nov + 2 Dec 2026, same real DSCR *refinance*
+    # loan both rounds): confirmed as a repeat over-ask -- no underwriter
+    # condition, no document, not on Submission Requirements, on both
+    # rounds. The DSCR ratio is underwriting's own internal work product
+    # computed FROM the lease/market-rent schedule (this block's own
+    # "Rental Agreement" entry, which stays), not a separate borrower-
+    # submitted document.
+    "rental income calculations worksheet",
 }
 
 # Bank-statement income loans qualify on deposits, not wage/full-doc income —
@@ -1770,6 +1822,22 @@ _BANK_STATEMENT_SUPPRESSED = {
     # report, 17 Nov 2026, PC-02): predicted on 512 with 3 documents linked
     # and zero requirements listed.
     "irs 4506-c authorization", "4506-c", "4506c",
+    # Round-5 UAT (2 Dec 2026, real NOO/investment loan qualified on 12-
+    # month business bank statements, not DSCR and not rental income):
+    # "Current Lease Agreement" and "Rental Income Calculations Worksheet"
+    # both confirmed over-asks -- "income is from bank statements, not
+    # rent; no lease condition and no lease in the file", "no underwriter
+    # condition, no such worksheet in the file, not on the Submission
+    # Requirements list". A bank-statement borrower isn't qualifying via
+    # the subject property's rental income/DSCR ratio either, regardless
+    # of occupancy -- these only belong in the is_dscr block above (or
+    # ticket 4274's own Rental Agreement-via-is_noo removal, now gone
+    # entirely). "rental agreement" is the pre-display-name canonical key
+    # (see tools/shared/normalize.py's apply_output_display_name --
+    # "Rental Agreement" -> "Current Lease Agreement" happens AFTER this
+    # gate runs).
+    "rental agreement", "lease agreement", "lease",
+    "rental income calculations worksheet",
 }
 
 _PURCHASE_SUPPRESSED = {
@@ -1908,6 +1976,9 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
         drop = False
 
         if flags["is_dscr"] and dt in _DSCR_SUPPRESSED:
+            drop = True
+        elif (flags["is_dscr"] and flags["is_refinance"]
+              and dt in _DSCR_REFINANCE_SUPPRESSED):
             drop = True
         elif flags["is_bank_statement"] and dt in _BANK_STATEMENT_SUPPRESSED:
             drop = True
@@ -2054,6 +2125,31 @@ def apply_deterministic_rules(
             if (
                 canon(cand.get("document_type") or "") == "title invoice"
                 and not flags.get("has_title_invoice_evidence")
+            ):
+                continue
+            # Round-5 UAT (2 Dec 2026): a second, narrow carve-out of the
+            # same shape. The eligibility engine's "profit and loss"
+            # required_doc_category (see _eligibility_category_doc_map
+            # above, MC-0521 "Alt Doc Expense Letter or P&L") names a
+            # generic alt-doc condition that bundles TWO acceptable
+            # alternatives, not a P&L-specific requirement -- confirmed via
+            # data/guidelines.md's BUSINESS BANK STATEMENTS (ALT DOC)
+            # section, whose 3 calculation options are a flat 50% expense
+            # ratio (no extra document at all), a P&L-based ratio, or a
+            # third-party Expense Statement/Letter. Unconditionally
+            # flooring "Profit and Loss" here for a borrower who actually
+            # qualified on 12-month business bank statements was confirmed
+            # as a real over-ask ("the underwriter asked for an expense
+            # letter, not a P&L") -- derive_income_docs()'s own
+            # "bank statement" branch already asks for the right generic
+            # analysis document (Non QM Bank Statement Analysis Worksheet)
+            # without committing to a specific sub-method, so skip this
+            # candidate rather than let it bypass _BANK_STATEMENT_SUPPRESSED
+            # (which already lists "profit and loss" for exactly this
+            # reason on every other path).
+            if (
+                canon(cand.get("document_type") or "") == "profit and loss"
+                and flags.get("is_bank_statement")
             ):
                 continue
             # candidate may itself be gated out — UNLESS bypass_negative_gates

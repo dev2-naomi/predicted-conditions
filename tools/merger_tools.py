@@ -332,6 +332,34 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     # SAME evidence either name would ask for.
     "ownership interest certification": {
         "proof ownership", "proof of ownership", "ownership certification",
+        # Round-5 UAT (2 Dec 2026, loan 3, LLC borrower): "a tax preparer's
+        # letter confirms 100% ownership, and the LLC's Statement of
+        # Information lists the borrower as manager" -- the report doesn't
+        # quote a literal Task Tile category name for this one (unlike the
+        # CA broker/property-tax/rental-agreement findings below), so these
+        # are best-effort plausible real-world labels for the two documents
+        # it names, not confirmed exact strings.
+        "statement of information", "llc statement of information",
+        "tax preparer letter", "tax preparer's letter",
+        # Checked against the real loan 3 manifest directly (2 Dec 2026):
+        # no category named anything like "proof of ownership"/"statement
+        # of information" exists there at all, but "CPA letter for Self
+        # Employment" does -- and data/guidelines.md's own ownership-
+        # verification text ("Ownership percentage must be documented via
+        # Licensed tax preparer, CPA letter, Operating Agreement, or
+        # equivalent") names a CPA letter as an explicitly acceptable
+        # source, matching the report's "a tax preparer's letter confirms
+        # 100% ownership" description closely enough to be worth aliasing.
+        "cpa letter for self employment",
+    },
+    # Round-5 UAT (2 Dec 2026, loans 3 and 4): confirmed real Task Tile
+    # category name ("the signed California mortgage brokerage agreement
+    # ... is in the file (Task Tile 'California Mortgage Broker
+    # Agreement')") -- this doc type is brand new (added round-4 UAT, 30
+    # Nov 2026, dig-more item 5) and had no alias entry at all yet, unlike
+    # every other title/compliance document.
+    "ca broker fee agreement": {
+        "california mortgage broker agreement",
     },
     "certificate of good standing": {
         "good standing certificate", "certificate of status",
@@ -419,6 +447,11 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     },
     "property tax certificate": {
         "tax certificate", "property tax cert", "tax cert", "tax certification",
+        # Round-5 UAT (2 Dec 2026): confirmed real Task Tile category name
+        # ("the city property tax bills ... are in the file (Task Tile
+        # 'Property Tax')") -- none of the guessed aliases above matched
+        # the bare category name.
+        "property tax",
     },
     "appraisal delivery confirmation": {
         "appraisal delivery", "proof of appraisal delivery",
@@ -471,6 +504,19 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         "form 1007", "1007", "fnma 1007", "comparable rent schedule",
         "single family comparable rent schedule", "fnma form 1025",
         "form 1025",
+        # Round-5 UAT (2 Dec 2026): confirmed real Task Tile category name
+        # via a live local manifest ("1007 - Single Family Comparable Rent
+        # Schedule", category_id 957) -- the "NNN - " numeric prefix means
+        # none of the guessed aliases above ever matched it exactly.
+        "1007 - single family comparable rent schedule",
+        # Round-5 UAT: loans 2 and 4 each asked for the same 1007 rent
+        # schedule TWICE -- once as the new "FNMA Form 1007" floor above,
+        # once as an LLM-freeform "Rental Income" that survived
+        # normalize_document_type unchanged (no masterlist/alias match for
+        # that exact phrase). Aliased here so both collapse into one
+        # condition via _canonical_doc_type's merge-key dedup instead of
+        # duplicating.
+        "rental income",
     },
     "articles of organization": {
         "certificate of organization", "certificate of formation",
