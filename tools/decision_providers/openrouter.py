@@ -24,10 +24,37 @@ that shape, and translates the response back. Caps at 200 questions per
 request (half of native's 400) per OpenRouter's own published limit --
 raises rather than silently truncating if a caller exceeds it.
 
-Response-shape caveat: same as openai_native.py -- the exact response
-field names have not been confirmed against a live call from this repo.
-`_parse_answer` fails loud (DecisionProviderError), not silently-wrong, if
-the shape doesn't match what's parsed here.
+Response shape: CONFIRMED against a real live call from this repo (3 Dec
+2026, via DECISION_PROVIDER=openrouter against
+https://openrouter.ai/api/alpha/decisions, model
+"openai/gpt-6-luna-decisions"). Actual response:
+
+  {
+    "model": "openai/gpt-6-luna-decisions-20261006",
+    "answers": {
+      "<question_id>": {
+        "type": "choice",
+        "choice": "<selected value>",          # confirmed key is "choice",
+                                                 # not "selected_choice"
+        "probabilities": {"<value>": <float 0..1>, ...},
+        "confidence": <float 0..1>
+      },
+      ...
+    },
+    "usage": {"input_tokens": ..., "output_tokens": ..., "cost": ...,
+              "is_byok": false, "cost_details": {...}},
+    "id": "gen-dec-...",
+    "provider": "OpenAI"
+  }
+
+`answers` is confirmed to be a dict keyed by question id (matching this
+module's `_extract_answers` first branch), `choice` is the right field name
+(already handled by the `raw.get("choice") or raw.get("selected_choice")`
+fallback below), and both `probabilities` and `confidence` come through as
+plain floats in [0, 1] exactly as `validate_answers` expects. The
+`_extract_answers` parsing below needed no changes once tested live.
+`_parse_answer` still fails loud (DecisionProviderError), not
+silently-wrong, for any shape that doesn't match this.
 """
 
 from __future__ import annotations
