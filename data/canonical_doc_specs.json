@@ -2262,19 +2262,6 @@
       }
     ]
   },
-  "borrower authorization": {
-    "source_headings": [],
-    "items": [
-      {
-        "text": "Signed authorization for the lender to verify credit, employment, income, and asset information",
-        "condition": null
-      },
-      {
-        "text": "Signed and dated by all borrowers",
-        "condition": null
-      }
-    ]
-  },
   "borrower authorization to sign": {
     "source_headings": [
       "DOCUMENTATION – ENTITY VESTING"
@@ -2957,6 +2944,19 @@
       {
         "text": "Business bank statement showing assets remain after funds to close and reserve requirements are met with a balance greater than or equal to the balance of the debt.",
         "condition": "debt_source=business"
+      }
+    ]
+  },
+  "borrowers authorization": {
+    "source_headings": [],
+    "items": [
+      {
+        "text": "Signed authorization for the lender to verify credit, employment, income, and asset information",
+        "condition": null
+      },
+      {
+        "text": "Signed and dated by all borrowers",
+        "condition": null
       }
     ]
   }

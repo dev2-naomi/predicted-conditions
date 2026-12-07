@@ -38,6 +38,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from tools.merger_tools import _canonical_doc_type
+from tools.doc_rules import guideline_source_reference
 
 CANONICAL_PATH = "data/canonical_doc_specs.json"
 RUNS_GLOB = "consistency_check/*.json"
@@ -154,6 +155,14 @@ def build_workbook(out_path: str) -> None:
         entry = canonical.get(key, {})
         items = entry.get("items", [])
         headings = entry.get("source_headings", [])
+        masterlist_ids = entry.get("source_masterlist_ids", [])
+        # Single source of truth for "what citation would actually appear on
+        # a real document_request's guideline_reference field" -- mirrors
+        # tools/doc_rules.py's own fallback order (guidelines.md headings,
+        # then conditions_masterlist.json MC-#### ids) instead of
+        # duplicating/reimplementing that logic here, so this sheet can
+        # never silently drift from what the pipeline actually produces.
+        citation = guideline_source_reference(key)
         observed = spec_counts.get(key, {})
         observed_norm = {_norm(t): (t, c) for t, c in observed.items()}
         total_instances = instance_counts.get(key, 0)
@@ -163,7 +172,12 @@ def build_workbook(out_path: str) -> None:
         ws = wb.create_sheet(sheet_name)
         ws.cell(row=1, column=1, value=f"{key.title()}  (STANDARDIZED — data/canonical_doc_specs.json)").font = TITLE_FONT
         ws.cell(row=2, column=1, value=f"Raw document_type label(s) seen: {', '.join(sorted(raws)) or '(none observed in sampled runs)'}")
-        ws.cell(row=3, column=1, value=f"Source guideline heading(s): {', '.join(headings) or '—'}")
+        if headings:
+            ws.cell(row=3, column=1, value=f"Source guideline heading(s): {', '.join(headings)}")
+        elif masterlist_ids:
+            ws.cell(row=3, column=1, value=f"Source: {citation}")
+        else:
+            ws.cell(row=3, column=1, value="Source guideline heading(s): \u2014 (no confirmed citation)")
         ws.cell(row=4, column=1, value=(
             f"Instances observed across post-fix 10x runs: {total_instances}. "
             "Every row below is a possible spec+condition; 'condition' is a flag "
@@ -212,6 +226,7 @@ def build_workbook(out_path: str) -> None:
 
         overview_rows.append([
             key.title(), "Yes", len(items), total_instances, len(extras), sheet_name,
+            "Yes" if citation else "No",
         ])
 
     for key in not_standardized:
@@ -249,8 +264,10 @@ def build_workbook(out_path: str) -> None:
         _autosize(ws, [4, 100, 16, 22])
 
         overview_rows.append([
-            display_name, "No", 0, total_instances, len(observed), sheet_name,
+            display_name, "No", 0, total_instances, len(observed), sheet_name, "No",
         ])
+
+    no_citation_count = sum(1 for row in overview_rows if row[6] == "No")
 
     # ---- Overview sheet ----
     overview_ws.cell(row=1, column=1, value="All Document Types — Conditions Overview").font = TITLE_FONT
@@ -258,19 +275,26 @@ def build_workbook(out_path: str) -> None:
         f"Standardized types: {len(standardized)}  |  Not-yet-standardized types: {len(not_standardized)}  "
         f"|  Source: {CANONICAL_PATH} + {RUNS_GLOB}"
     ))
+    overview_ws.cell(row=3, column=1, value=(
+        f"Have a guideline_reference citation: {len(overview_rows) - no_citation_count} / {len(overview_rows)}  "
+        f"|  No citation at all (highlighted below): {no_citation_count}"
+    ))
     _write_header(overview_ws, [
         "Document Type", "Standardized?", "# Canonical Conditions", "# Instances In Sampled Runs",
-        "# Extra/Unmatched Conditions Observed", "Detail Tab",
+        "# Extra/Unmatched Conditions Observed", "Detail Tab", "Has Guideline Reference?",
     ], row=4)
     r = 5
-    overview_rows.sort(key=lambda row: (row[1] != "Yes", row[0]))
+    overview_rows.sort(key=lambda row: (row[6] != "No", row[1] != "Yes", row[0]))
     for row in overview_rows:
         for col, val in enumerate(row, start=1):
             cell = overview_ws.cell(row=r, column=col, value=val)
             if col == 2 and val == "No":
                 cell.fill = MISSING_FILL
+            if col == 7 and val == "No":
+                cell.fill = EXTRA_FILL
+                cell.font = Font(bold=True)
         r += 1
-    _autosize(overview_ws, [45, 14, 20, 22, 28, 24])
+    _autosize(overview_ws, [45, 14, 20, 22, 28, 24, 24])
 
     wb.save(out_path)
     print(f"Wrote {out_path}")
