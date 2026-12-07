@@ -1165,6 +1165,7 @@ def merge_document_requests(
         apply_deterministic_rules,
         apply_guideline_canonicalization,
         apply_other_doc_spec_canonicalization,
+        apply_presence_annotation,
     )
 
     scenario_summary = s.get("scenario_summary", {})
@@ -1207,6 +1208,14 @@ def merge_document_requests(
     # verify legibility/clarity/photo-identity from extracted data alone).
     stripped_quality_specs = _strip_image_quality_specs(merged)
 
+    # Append a "Presence: ..." clause onto every document's
+    # guideline_reference explaining WHEN it's actually required (always /
+    # scenario-triggered / eligibility-engine-gated / income-profile-driven
+    # / no deterministic trigger at all) — supplemental to the existing
+    # citation, never overwrites it. Runs over every document regardless of
+    # canonical-library coverage. Added 7 Dec 2026 per user request.
+    presence_annotated_count = apply_presence_annotation(merged, canonical_fn=_canonical_doc_type)
+
     sources_summary = ", ".join(
         f"{k}: {v}" for k, v in source_counts.items() if v > 0
     )
@@ -1233,6 +1242,11 @@ def merge_document_requests(
         msg += (
             f" Stripped {stripped_quality_specs} image/scan/photo-quality "
             f"spec(s) (no automated way to verify legibility/clarity)."
+        )
+    if presence_annotated_count:
+        msg += (
+            f" Appended a presence/trigger clause to guideline_reference on "
+            f"{presence_annotated_count} document request(s)."
         )
     msg += f" Final set: {len(merged)} documents."
 

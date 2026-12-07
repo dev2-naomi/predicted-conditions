@@ -2751,6 +2751,146 @@ def _resolve_condition(condition: str | None, flags: dict) -> bool:
     return all(results)
 
 
+_presence_classification_cache: dict[str, str] | None = None
+
+
+def _build_presence_classification() -> dict[str, str]:
+    """For every canonical doc_type, classify WHEN it is actually injected
+    into a real loan's document_requests -- computed live from the actual
+    code paths that produce document_requests (never hand-maintained, so it
+    can't silently drift from real pipeline behavior as scenarios change):
+
+      1. mandatory_docs() -- the genuinely unconditional floor, injected on
+         every single loan regardless of scenario.
+      2. conditional_docs(flags) -- scenario-gated. Classified by flipping
+         each boolean scenario flag one at a time off an all-default
+         baseline and recording which doc types appear/disappear (a few
+         items in conditional_docs() are actually unconditional themselves
+         -- present in the all-flags-default baseline -- and get folded
+         into the "always required" bucket too, e.g. Appraisal Delivery
+         Confirmation).
+      3. _eligibility_category_doc_map() -- gated by whether THIS loan's own
+         eligibility engine output (eligibility.json) flags a specific
+         category as a Minimum Required Document. Not derivable from a
+         fixed flag; varies loan-to-loan by qualifying program.
+      4. _income_docs_for_entry() -- gated by the borrower's resolved income
+         documentation type (bank statement / P&L / 1099 / asset / full-doc
+         self-employed / full-doc wage-earner).
+
+    Anything left over has no deterministic positive trigger anywhere in
+    this codebase -- it is only ever produced when an LLM module judges it
+    relevant to that specific loan's facts (e.g. Business Narrative, Proof
+    Self Employment). Added 7 Dec 2026 per user request: "are those always
+    present? ... can we append it [to the guideline reference] that it is
+    present due to x scenario.\"
+
+    Keys are run through the SAME canonical-name resolution
+    (tools.merger_tools._canonical_doc_type) used everywhere else a
+    document_type gets grouped/matched -- e.g. mandatory_docs() emits the
+    literal string "Government-Issued Photo ID" but data/
+    canonical_doc_specs.json's (and every real document_request's) true
+    canonical key is "government id"; without resolving through the same
+    alias map here too, lookups for any doc type whose _doc()-call literal
+    differs from its post-alias canonical key would silently miss and fall
+    through to the "no deterministic trigger" default -- wrong for a type
+    that actually IS unconditionally required. Imported lazily (not at
+    module top-level) since tools.merger_tools imports tools.doc_rules
+    functions itself -- see merge_document_requests()'s own local import of
+    apply_guideline_canonicalization et al. for the established pattern."""
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    result: dict[str, str] = {}
+
+    always_required_note = (
+        "Required for every loan, regardless of scenario \u2014 part of NQM "
+        "Funding, LLC's unconditional submission floor."
+    )
+    for d in mandatory_docs():
+        result[_canon(d["document_type"])] = always_required_note
+
+    base_flags = derive_flags({})
+    bool_flags = [k for k, v in base_flags.items() if isinstance(v, bool)]
+
+    def _doc_set(flags: dict) -> set[str]:
+        return {_canon(d["document_type"]) for d in conditional_docs(flags)}
+
+    baseline = _doc_set(dict(base_flags))
+    for key in baseline:
+        result.setdefault(key, always_required_note)
+
+    trigger_map: dict[str, list[str]] = {}
+    for flag in bool_flags:
+        flags = dict(base_flags)
+        flags[flag] = not base_flags[flag]
+        docs_on = _doc_set(flags)
+        for key in docs_on - baseline:
+            trigger_map.setdefault(key, []).append(f"{flag}=True")
+        for key in baseline - docs_on:
+            trigger_map.setdefault(key, []).append(f"{flag}=False")
+    for key, triggers in trigger_map.items():
+        result.setdefault(key, (
+            f"Scenario-triggered -- required when {' or '.join(triggers)} "
+            f"(doc_rules.conditional_docs())"
+        ))
+
+    for cat_key, doc in _eligibility_category_doc_map().items():
+        key = _canon(doc["document_type"])
+        result.setdefault(key, (
+            f"Eligibility-engine-gated -- required when this loan's own "
+            f"eligibility engine output flags \"{cat_key}\" as a Minimum "
+            f"Required Document for the qualifying program (varies "
+            f"loan-to-loan, not a fixed scenario flag; "
+            f"doc_rules._eligibility_category_doc_map())"
+        ))
+
+    income_patterns = [
+        ("bank statement income (income_doc_type contains \"bank statement\")", "bank statement", "wage earner"),
+        ("P&L income (income_doc_type contains \"p&l\"/\"profit\")", "profit and loss cpa", "self employed"),
+        ("1099 income (income_doc_type contains \"1099\")", "1099", "wage earner"),
+        ("asset-based qualification (income_doc_type contains \"asset\")", "asset", "wage earner"),
+        ("full documentation, self-employed borrower", "full documentation", "self employed"),
+        ("full documentation, wage-earner borrower", "full documentation", "wage earner"),
+    ]
+    for label, resolved_doc, borrower_type in income_patterns:
+        for d in _income_docs_for_entry(resolved_doc, borrower_type):
+            key = _canon(d["document_type"])
+            result.setdefault(key, (
+                f"Income-profile-driven -- required when the borrower's "
+                f"resolved income documentation type is {label} "
+                f"(doc_rules.derive_income_docs())"
+            ))
+
+    return result
+
+
+def _presence_classification() -> dict[str, str]:
+    global _presence_classification_cache
+    if _presence_classification_cache is None:
+        _presence_classification_cache = _build_presence_classification()
+    return _presence_classification_cache
+
+
+def presence_requirement(doc_type: str) -> str:
+    """Short, code-verified clause describing WHEN this canonical doc_type
+    is actually required on a real loan (always / scenario-triggered /
+    eligibility-engine-gated / income-profile-driven / no deterministic
+    trigger at all) -- see _build_presence_classification(). This is
+    supplemental to (and appended onto) guideline_source_reference(), which
+    only explains WHERE a requirement's specification TEXT came from, not
+    WHEN the document itself gets required."""
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    key = _canon(doc_type) if doc_type else ""
+    classification = _presence_classification()
+    if key in classification:
+        return classification[key]
+    return (
+        "No deterministic trigger found in doc_rules.py -- only ever "
+        "generated when an LLM module judges it relevant to this specific "
+        "loan's facts"
+    )
+
+
 def guideline_source_reference(doc_type: str) -> str:
     """Return a human-readable citation of where this canonical doc_type's
     specifications were extracted from, or "" if this doc_type isn't
@@ -2800,6 +2940,45 @@ def guideline_source_reference(doc_type: str) -> str:
             for m in masterlist_ids
         )
     return ""
+
+
+def apply_presence_annotation(docs: list[dict], canonical_fn=None) -> int:
+    """Append a `presence_requirement()` clause onto every document
+    request's `guideline_reference`, mutating in place. Runs over ALL
+    documents (not just ones covered by data/canonical_doc_specs.json),
+    since presence/trigger classification comes from mandatory_docs() /
+    conditional_docs() / _eligibility_category_doc_map() /
+    _income_docs_for_entry(), independent of whether a guideline-text
+    citation exists for that doc type.
+
+    Appended as " | Presence: ..." onto whatever guideline_reference
+    already holds -- never overwrites or replaces the existing citation,
+    only adds the supplemental "when is this actually required" fact next
+    to it. If guideline_reference was empty (no genuine citation, e.g.
+    Borrowers Authorization / Title Invoice), the presence clause still
+    gets added on its own, clearly labeled "Presence:" so it's never
+    mistaken for a fabricated guidelines.md/masterlist citation.
+
+    Returns the number of documents annotated. Added 7 Dec 2026 per user
+    request: "are those always present? ... can we append it [to the
+    guideline reference] that it is present due to x scenario.\""""
+    touched = 0
+    for dr in docs:
+        raw_type = dr.get("document_type") or ""
+        if not raw_type:
+            continue
+        ct = canonical_fn(raw_type.strip().lower()) if canonical_fn else raw_type.strip().lower()
+        note = presence_requirement(ct)
+        existing = (dr.get("guideline_reference") or "").strip()
+        presence_clause = f"Presence: {note}"
+        if existing:
+            if "Presence:" not in existing:
+                dr["guideline_reference"] = f"{existing} | {presence_clause}"
+                touched += 1
+        else:
+            dr["guideline_reference"] = presence_clause
+            touched += 1
+    return touched
 
 
 def guideline_canonical_specs(doc_type: str, flags: dict) -> list[str] | None:

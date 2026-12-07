@@ -38,7 +38,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from tools.merger_tools import _canonical_doc_type
-from tools.doc_rules import guideline_source_reference
+from tools.doc_rules import guideline_source_reference, presence_requirement
 
 CANONICAL_PATH = "data/canonical_doc_specs.json"
 RUNS_GLOB = "consistency_check/*.json"
@@ -178,12 +178,13 @@ def build_workbook(out_path: str) -> None:
             ws.cell(row=3, column=1, value=f"Source: {citation}")
         else:
             ws.cell(row=3, column=1, value="Source guideline heading(s): \u2014 (no confirmed citation)")
-        ws.cell(row=4, column=1, value=(
+        ws.cell(row=4, column=1, value=f"Presence (when is this doc actually required?): {presence_requirement(key)}")
+        ws.cell(row=5, column=1, value=(
             f"Instances observed across post-fix 10x runs: {total_instances}. "
             "Every row below is a possible spec+condition; 'condition' is a flag "
             "expression from the guideline library (blank = always applies)."
         ))
-        header_row = 6
+        header_row = 7
         _write_header(ws, ["#", "Condition / Specification Text", "Applies When (condition)", "Seen In Sampled Runs?", "Occurrence Count"], row=header_row)
 
         r = header_row + 1
@@ -226,7 +227,7 @@ def build_workbook(out_path: str) -> None:
 
         overview_rows.append([
             key.title(), "Yes", len(items), total_instances, len(extras), sheet_name,
-            "Yes" if citation else "No",
+            "Yes" if citation else "No", presence_requirement(key),
         ])
 
     for key in not_standardized:
@@ -239,13 +240,14 @@ def build_workbook(out_path: str) -> None:
         ws = wb.create_sheet(sheet_name)
         ws.cell(row=1, column=1, value=f"{display_name}  (NOT YET STANDARDIZED — freeform LLM output)").font = TITLE_FONT
         ws.cell(row=2, column=1, value=f"Raw document_type label(s) seen: {', '.join(sorted(raws)) or '(none)'}")
-        ws.cell(row=3, column=1, value=(
+        ws.cell(row=3, column=1, value=f"Presence (when is this doc actually required?): {presence_requirement(key)}")
+        ws.cell(row=4, column=1, value=(
             f"Instances observed across post-fix 10x runs: {total_instances}. No canonical "
             "library entry exists yet for this doc type, so specs below are whatever the LLM "
             "generated (may vary run-to-run for the same input — lower consistency % = higher "
             "priority for standardization)."
         ))
-        header_row = 5
+        header_row = 6
         _write_header(ws, ["#", "Observed Specification / Condition Text", "Occurrence Count", "Consistency % (of instances)"], row=header_row)
 
         r = header_row + 1
@@ -265,6 +267,7 @@ def build_workbook(out_path: str) -> None:
 
         overview_rows.append([
             display_name, "No", 0, total_instances, len(observed), sheet_name, "No",
+            presence_requirement(key),
         ])
 
     no_citation_count = sum(1 for row in overview_rows if row[6] == "No")
@@ -282,19 +285,22 @@ def build_workbook(out_path: str) -> None:
     _write_header(overview_ws, [
         "Document Type", "Standardized?", "# Canonical Conditions", "# Instances In Sampled Runs",
         "# Extra/Unmatched Conditions Observed", "Detail Tab", "Has Guideline Reference?",
+        "Presence (when is this doc actually required?)",
     ], row=4)
     r = 5
     overview_rows.sort(key=lambda row: (row[6] != "No", row[1] != "Yes", row[0]))
     for row in overview_rows:
         for col, val in enumerate(row, start=1):
             cell = overview_ws.cell(row=r, column=col, value=val)
+            if col == 8:
+                cell.alignment = WRAP
             if col == 2 and val == "No":
                 cell.fill = MISSING_FILL
             if col == 7 and val == "No":
                 cell.fill = EXTRA_FILL
                 cell.font = Font(bold=True)
         r += 1
-    _autosize(overview_ws, [45, 14, 20, 22, 28, 24, 24])
+    _autosize(overview_ws, [45, 14, 20, 22, 28, 24, 24, 70])
 
     wb.save(out_path)
     print(f"Wrote {out_path}")
