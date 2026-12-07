@@ -2536,6 +2536,12 @@
         "text": "LoanNex product and pricing results matching the loan program, rate, and price reflected in the loan file — or, if LoanNex results are unavailable, the completed Submission Form (Program, Loan Purpose, Loan Amount, Appraised Value, Purchase Price, Occupancy, Property Type, Product Type, Term, Interest Rate, Interest Only, 2/1 Buydown, and Prepayment Penalty selections), or a signed Rate Lock Confirmation / Interest Rate Lock In Agreement confirming the locked rate and terms",
         "condition": null
       }
+    ],
+    "source_masterlist_ids": [
+      {
+        "id": "MC-0254",
+        "title": "CORR: Pricing"
+      }
     ]
   },
   "ownership interest certification": {
@@ -2958,6 +2964,33 @@
         "text": "Signed and dated by all borrowers",
         "condition": null
       }
+    ]
+  },
+  "business narrative": {
+    "items": [
+      {
+        "condition": null,
+        "text": "Business Narrative form can be found under Documents via the NQM Funding, LLC (NQMF) Client Portal"
+      }
+    ],
+    "source_headings": [
+      "(none - incidental mention only, in the FORMS AND TOOLS list)"
+    ]
+  },
+  "proof self employment": {
+    "items": [
+      {
+        "condition": null,
+        "text": "Existence of the business independently verified through a disinterested third party within 30 business days of closing (e.g., CPA/regulatory agency/licensing bureau confirmation, a current-year Secretary of State registration listing, or an internet phone/address listing search)"
+      },
+      {
+        "condition": null,
+        "text": "Evidence the borrower has been self-employed in/operating the business for at least 2 years"
+      }
+    ],
+    "source_headings": [
+      "VERIFICATION OF SELF- EMPLOYMENT",
+      "STABILITY AND CONTINUANCE OF SELF-EMPLOYMENT (S/E FULL DOC)"
     ]
   }
 }
