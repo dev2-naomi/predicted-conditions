@@ -84,7 +84,7 @@ jobs:
           # non-secret Lambda config — real secrets are pushed to Secrets
           # Manager in a separate step below, never as CFN properties.
           ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL || 'claude-opus-4-5' }}
-          ANTHROPIC_FALLBACK_MODEL: ${{ vars.ANTHROPIC_FALLBACK_MODEL || 'claude-sonnet-4-5' }}
+          ANTHROPIC_FALLBACK_MODEL: ${{ vars.ANTHROPIC_FALLBACK_MODEL || 'claude-sonnet-5-5' }}
           OPENAI_FALLBACK_MODEL: ${{ vars.OPENAI_FALLBACK_MODEL || 'gpt-5' }}
           # Not previously passed through here at all — every prior deploy
           # of this workflow silently reverted the live Lambda's
