@@ -5081,6 +5081,8 @@ def run_satisfaction_pass(
     both parties are evaluated with identical satisfaction semantics against
     their own manifest.
     """
+    from tools.doc_rules import canonical_display_name
+
     # Authoritative cross-reference facts (borrower identity from the 1003 +
     # eligibility-locked loan facts) used to cross-check consistency specs
     # (name, address, loan amount, occupancy, ...) on other documents.
@@ -5502,6 +5504,18 @@ def run_satisfaction_pass(
                 # status on finding every single one.
                 found_refs = [r for r in refs if r in cross_ref_found_types]
                 missing_refs = [r for r in refs if r not in cross_ref_found_types]
+                # Display names for `refs` -- using the SAME naming
+                # convention real document_requests use for their own
+                # `document_type` field (doc_rules.canonical_display_name,
+                # preserves acronyms like ITIN/UCDP/EMD rather than a naive
+                # .title() call), so a reader comparing this list against
+                # the document_type values elsewhere in the same run's
+                # output sees consistent names rather than the raw
+                # lowercase canonical keys data/canonical_doc_specs.json
+                # stores internally. Added 7 Dec 2026 per user request.
+                display_refs = [canonical_display_name(r) for r in refs]
+                display_found = [canonical_display_name(r) for r in found_refs]
+                display_missing = [canonical_display_name(r) for r in missing_refs]
                 if not found_refs:
                     # Ticket 4277 acceptance criterion: "Before closing with
                     # appraisal -> no check against the Note shows missing."
@@ -5517,7 +5531,7 @@ def run_satisfaction_pass(
                         status = "not_yet_available_pre_closing"
                         note = (
                             f"Cross-checks against "
-                            f"{' or '.join(r.title() for r in refs)} — this "
+                            f"{' or '.join(display_refs)} — this "
                             "document is only executed at closing and does "
                             "not exist yet on a file at this stage; this "
                             "check will become available once the loan "
@@ -5527,26 +5541,26 @@ def run_satisfaction_pass(
                         status = "missing_sibling_document"
                         note = (
                             f"Requires cross-checking against "
-                            f"{' or '.join(r.title() for r in refs)}, but no "
+                            f"{' or '.join(display_refs)}, but no "
                             "such document was found in this run's submitted "
                             "document set — cannot verify."
                         )
                 elif spec_text in satisfied_spec_texts:
                     status = "consistent"
-                    note = f"Verified consistent against {', '.join(r.title() for r in found_refs)}."
+                    note = f"Verified consistent against {', '.join(display_found)}."
                     if missing_refs:
-                        note += f" ({', '.join(r.title() for r in missing_refs)} not available this run.)"
+                        note += f" ({', '.join(display_missing)} not available this run.)"
                 else:
                     status = "needs_review"
                     note = (
-                        f"Cross-checked against {', '.join(r.title() for r in found_refs)}, "
+                        f"Cross-checked against {', '.join(display_found)}, "
                         "but consistency could not be automatically confirmed — review manually."
                     )
                     if missing_refs:
-                        note += f" ({', '.join(r.title() for r in missing_refs)} not available this run.)"
+                        note += f" ({', '.join(display_missing)} not available this run.)"
                 cross_document_checks.append({
                     "specification": spec_text,
-                    "cross_references": refs,
+                    "cross_references": display_refs,
                     "status": status,
                     "note": note,
                 })

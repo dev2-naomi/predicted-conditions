@@ -2979,6 +2979,102 @@ def _presence_classification() -> dict[str, str]:
     return _presence_classification_cache
 
 
+_canonical_display_name_cache: dict[str, str] | None = None
+
+
+def _build_canonical_display_names() -> dict[str, str]:
+    """Reverse map: canonical doc_type key -> the properly-cased display
+    string actually used for that doc_type's `document_type` field on real
+    document_requests (e.g. "emd check" -> "EMD Check", "itin" -> "ITIN",
+    "ucdp ssr" -> "UCDP SSR") -- built live from every _doc() call-site
+    literal across mandatory_docs()/conditional_docs()/
+    _eligibility_category_doc_map()/_income_docs_for_entry() (the same
+    introspection approach as _build_presence_classification()), so
+    acronym casing is read from the real literal used elsewhere rather
+    than hand-guessed with something like str.title() (which would mangle
+    "ITIN" into "Itin", "UCDP SSR" into "Ucdp Ssr", "EMD Check" into "Emd
+    Check", etc). Falls back to .title() only for a canonical key that
+    never appears as a hardcoded _doc() literal -- i.e. purely
+    LLM-freeform doc types, none of which have acronym-casing concerns
+    (Business Narrative, Balance Sheet, ...). Added 7 Dec 2026 per user
+    request: cross_document_checks' cross_references list should use "the
+    names that we use for document type so that it is consistent.\""""
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    result: dict[str, str] = {}
+
+    def _record(literal: str) -> None:
+        result.setdefault(_canon(literal), literal)
+
+    for d in mandatory_docs():
+        _record(d["document_type"])
+
+    base_flags = derive_flags({})
+    bool_flags = [k for k, v in base_flags.items() if isinstance(v, bool)]
+    flag_combos = [dict(base_flags)]
+    for flag in bool_flags:
+        flags = dict(base_flags)
+        flags[flag] = not base_flags[flag]
+        flag_combos.append(flags)
+    for flags in flag_combos:
+        for d in conditional_docs(flags):
+            _record(d["document_type"])
+
+    for doc in _eligibility_category_doc_map().values():
+        _record(doc["document_type"])
+
+    income_patterns = [
+        ("bank statement", "wage earner"),
+        ("profit and loss cpa", "self employed"),
+        ("1099", "wage earner"),
+        ("asset", "wage earner"),
+        ("full documentation", "self employed"),
+        ("full documentation", "wage earner"),
+    ]
+    for resolved_doc, borrower_type in income_patterns:
+        for d in _income_docs_for_entry(resolved_doc, borrower_type):
+            _record(d["document_type"])
+
+    return result
+
+
+def _canonical_display_names() -> dict[str, str]:
+    global _canonical_display_name_cache
+    if _canonical_display_name_cache is None:
+        _canonical_display_name_cache = _build_canonical_display_names()
+    return _canonical_display_name_cache
+
+
+def canonical_display_name(doc_type: str) -> str:
+    """Properly-cased display name for a canonical doc_type key, matching
+    the SAME casing convention real document_requests use for their own
+    `document_type` field -- preserves acronyms (ITIN, UCDP, EMD, FNMA,
+    EIN, ...) instead of naively Title-casing them.
+
+    Checks, in order: (1) tools.shared.normalize.apply_output_display_name
+    -- the handful of deliberate last-mile renames real output already
+    applies (e.g. "loan application (1003)" -> "Initial Loan Application
+    (1003)", "borrowers authorization" -> "Borrowers Authorization",
+    "federal tax id number" -> "Federal EIN"); (2) the live-built reverse
+    map above; (3) Python's own .title() as a final fallback. Used
+    anywhere a canonical key (e.g. from data/canonical_doc_specs.json's
+    `cross_references` lists) needs to read exactly like the document_type
+    values it's being compared/displayed alongside."""
+    from tools.shared.normalize import apply_output_display_name
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    if not doc_type:
+        return doc_type or ""
+    key = _canon(doc_type)
+    overridden = apply_output_display_name(key)
+    if overridden.strip().lower() != key:
+        return overridden
+    names = _canonical_display_names()
+    if key in names:
+        return names[key]
+    return key.title()
+
+
 def presence_requirement(doc_type: str) -> str:
     """Short, code-verified clause describing WHEN this canonical doc_type
     is actually required on a real loan (always / scenario-triggered /

@@ -231,10 +231,16 @@ class TestNoteNotCheckedBeforeClosing:
 
         run_satisfaction_pass(docs, ss["_submitted_docs"], ss)
 
+        # cross_document_checks' `cross_references` list is displayed using
+        # the same casing convention as document_type elsewhere in the
+        # output (doc_rules.canonical_display_name) -- "Mortgage Note" /
+        # "Promissory Note", not the raw lowercase canonical keys the
+        # internal _cross_reference_map above stores. Added 7 Dec 2026 per
+        # user request for naming consistency with document_type.
         checks = dr.get("cross_document_checks") or []
         note_checks = [
             c for c in checks
-            if any(r in ("mortgage note", "promissory note") for r in c.get("cross_references", []))
+            if any(r in ("Mortgage Note", "Promissory Note") for r in c.get("cross_references", []))
         ]
         assert note_checks, "expected at least one Note-referencing cross-document check"
         for c in note_checks:
