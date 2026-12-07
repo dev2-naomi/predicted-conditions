@@ -1337,8 +1337,10 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Market rent opinion for the subject property"],
              ["Non-owner-occupied transactions require Form 1007 (or 1025 for 2-4 "
               "units) to establish the subject property's market rent"],
-             guideline_reference="data/conditions_masterlist.json MC-0013 (Appraisal: "
-             "1007) and MC-0740 (Property: NOO)"))
+             guideline_reference=(
+                 _masterlist_human_citation("MC-0013") + "; " +
+                 _masterlist_human_citation("MC-0740")
+             )))
         # "Rental Agreement" (the lease) used to be injected here
         # unconditionally for EVERY non-owner-occupied loan, regardless of
         # how the loan actually qualifies. Round-4 UAT (30 Nov 2026) found
@@ -1462,40 +1464,33 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Bank name, routing number, and account number for funds transfer"],
              ["Wholesale transactions require the title company's own wiring instructions "
               "on file before funds are disbursed"],
-             guideline_reference="data/conditions_masterlist.json MC-0773 (Property: "
-             "Title Company Documents (TPO) -- covers both wiring instructions and the "
-             "E&O policy in one condition)"))
+             guideline_reference=_masterlist_human_citation("MC-0773")))
         docs.append(_doc("Title Company E&O Insurance", "Title", "P2", "SOFT-STOP",
              ["Current, unexpired Errors & Omissions insurance certificate",
               "Title company name matches the title company handling this transaction"],
              ["Wholesale transactions require evidence the title company carries active "
               "E&O coverage"],
-             guideline_reference="data/conditions_masterlist.json MC-0773 (Property: "
-             "Title Company Documents (TPO) -- covers both wiring instructions and the "
-             "E&O policy in one condition)"))
+             guideline_reference=_masterlist_human_citation("MC-0773")))
         docs.append(_doc("Closing Protection Letter", "Title", "P1", "HARD-STOP",
              ["Issued by the title insurance underwriter",
               "Names the lender as the party protected",
               "Covers the closing agent handling this transaction"],
              ["Wholesale transactions require a Closing Protection Letter protecting the "
               "lender against closing-agent errors or fraud"],
-             guideline_reference="data/conditions_masterlist.json MC-0774 (Property: "
-             "Title Company to provide CPL (TPO))"))
+             guideline_reference=_masterlist_human_citation("MC-0774")))
         docs.append(_doc("Property Tax Certificate", "Title", "P2", "SOFT-STOP",
              ["Current tax amount and assessed value", "Shows taxes are current (no delinquency)",
               "Property address matches the subject property"],
              ["Wholesale transactions require a property tax certificate confirming the "
               "subject property's current tax status"],
-             guideline_reference="data/conditions_masterlist.json MC-0754 (Property: "
-             "Property Taxes (TPO))"))
+             guideline_reference=_masterlist_human_citation("MC-0754")))
 
     docs.append(_doc("Appraisal Delivery Confirmation", "Property", "P2", "SOFT-STOP",
          ["Evidence the appraisal report was delivered to the borrower",
           "Delivery date on or before closing"],
          ["Every loan with an appraisal requires proof of the borrower's own copy of the "
           "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"],
-         guideline_reference="data/conditions_masterlist.json MC-0016 (Appraisal: "
-         "Appraisal Delivery)"))
+         guideline_reference=_masterlist_human_citation("MC-0016")))
 
     # --- Round-4 UAT (30 Nov 2026): broker/TPO disclosures and the Fraud
     # Report. These were in ALL FOUR UAT loans' real files -- "every
@@ -1524,21 +1519,21 @@ def conditional_docs(flags: dict) -> list[dict]:
               "differ from the initial disclosure"],
              ["TILA-RESPA requires a Loan Estimate be issued at application and "
               "re-disclosed if terms change (e.g. at rate lock)"],
-             guideline_reference="data/conditions_masterlist.json MC-0638 (Misc: "
-             "Initial LE (TPO)); MC-0651 (Misc: Locked LE (TPO))"))
+             guideline_reference=(
+                 _masterlist_human_citation("MC-0638") + "; " +
+                 _masterlist_human_citation("MC-0651")
+             )))
         docs.append(_doc("Acknowledgement of Intent to Proceed", "Compliance", "P2", "SOFT-STOP",
              ["Signed and dated by the borrower",
               "Dated on or after the Loan Estimate it acknowledges"],
              ["TILA-RESPA requires evidence the borrower affirmatively elected to "
               "proceed with the transaction after receiving the Loan Estimate"],
-             guideline_reference="data/conditions_masterlist.json MC-0639 (Misc: "
-             "Intent to Proceed (TPO))"))
+             guideline_reference=_masterlist_human_citation("MC-0639")))
         docs.append(_doc("Fraud Report", "Compliance", "P1", "HARD-STOP",
              ["Third-party fraud/identity-verification report covering the subject "
               "transaction and all borrowers", "No unresolved high-severity alerts"],
              ["TPO-originated loans require a fraud report on file before approval"],
-             guideline_reference="data/conditions_masterlist.json MC-0625 (Misc: "
-             "Fraud Report (TPO))"))
+             guideline_reference=_masterlist_human_citation("MC-0625")))
         # Round-4 UAT (30 Nov 2026) dig-more item 7: "Initial CD Request"
         # missing, same TPO-gated family as the 3 disclosures above.
         # Guideline-grounded: data/conditions_masterlist.json's MC-0840
@@ -1555,8 +1550,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "All applicable third-party invoices (appraisal, credit, etc.)"],
              ["TPO/Wholesale transactions require the broker to submit an Initial CD "
               "Request package before the Closing Disclosure can be issued"],
-             guideline_reference="data/conditions_masterlist.json MC-0840 (WS- Closing: "
-             "Initial CD Request- TO BE COMPLETED BY BROKER)"))
+             guideline_reference=_masterlist_human_citation("MC-0840")))
 
     # Round-4 UAT (30 Nov 2026) dig-more item 5: "Broker fee agreement /
     # NY closing attorneys" missed. Two separate, independently-confirmed
@@ -1583,8 +1577,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "completed NY Attorney Approval Form plus the attorney's E&O policy and "
               "wiring instructions were submitted for an attorney not yet on that list"],
              ["New York requires an approved attorney to close Non-QM loans"],
-             guideline_reference="data/conditions_masterlist.json MC-0586 (NY "
-             "attorney-approval process)"))
+             guideline_reference=_masterlist_human_citation("MC-0586")))
     if flags["is_wholesale"] and flags["property_state"] in ("CA", "NJ", "IL"):
         _state_broker_doc_names = {
             "CA": "CA Broker Fee Agreement",
@@ -1598,9 +1591,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "States the exact broker compensation/fee amount for this transaction"],
              [f"{_broker_state} requires a fully executed broker fee/compensation "
               "agreement disclosure on wholesale-originated loans"],
-             guideline_reference="data/conditions_masterlist.json "
-             f"{_state_broker_mc_ids[_broker_state]} + data/doctype_masterlist.json's "
-             f"state broker/attorney-disclosure matrix ({_broker_state})"))
+             guideline_reference=_masterlist_human_citation(_state_broker_mc_ids[_broker_state])))
 
     if flags["has_wage_or_1099_income"]:
         docs.append(_doc("W-2 or 1099 Tax Transcripts", "Income", "P1", "HARD-STOP",
@@ -1660,9 +1651,10 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Confirms the improved property passed final inspection"],
              ["New construction properties require a Certificate of Occupancy when "
               "the municipality requires one"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: NEW "
-             "CONSTRUCTION; data/conditions_masterlist.json MC-0678 (New Construction: "
-             "Certificate of Occupancy Required)"))
+             guideline_reference=(
+                 "NQM Funding, LLC Underwriting Guidelines: NEW CONSTRUCTION | " +
+                 _masterlist_human_citation("MC-0678")
+             )))
         docs.append(_doc("Tax Estimate", "Property", "P1", "HARD-STOP",
              ["Copy of the tax bill", "Estimate from the county (or other acceptable "
               "source) of the taxes on the improved property"],
@@ -1670,9 +1662,10 @@ def conditional_docs(flags: dict) -> list[dict]:
               "qualifying taxes must be based on the improved value via a documented "
               "estimate (guideline default: 1.5% of the purchase price if no estimate "
               "is available)"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: NEW "
-             "CONSTRUCTION; data/conditions_masterlist.json MC-0690 (New Construction: "
-             "Tax Estimate)"))
+             guideline_reference=(
+                 "NQM Funding, LLC Underwriting Guidelines: NEW CONSTRUCTION | " +
+                 _masterlist_human_citation("MC-0690")
+             )))
 
     if flags["is_llc"]:
         # Operating Or Partnership Agreement is already handled separately
@@ -2504,6 +2497,71 @@ def _load_guideline_specs() -> dict:
     return _guideline_specs_cache
 
 
+_MASTERLIST_PATH = _os.path.join(
+    _os.path.dirname(_os.path.dirname(__file__)), "data", "conditions_masterlist.json"
+)
+_masterlist_conditions_cache: dict | None = None
+
+
+def _load_masterlist_conditions() -> dict:
+    global _masterlist_conditions_cache
+    if _masterlist_conditions_cache is None:
+        try:
+            with open(_MASTERLIST_PATH, "r", encoding="utf-8") as f:
+                data = _json.load(f)
+            _masterlist_conditions_cache = {c["id"]: c for c in data.get("conditions", [])}
+        except (OSError, _json.JSONDecodeError, KeyError, TypeError):
+            _masterlist_conditions_cache = {}
+    return _masterlist_conditions_cache
+
+
+# A handful of masterlist conditions have no `description` text at all, or
+# one so short/truncated it reads as a dangling fragment rather than a real
+# sentence (the source spreadsheet's `description` column was apparently
+# meant to be filled in dynamically per-loan in a few cases, e.g. "For
+# years:" with nothing after the colon) -- hand-written, human-readable
+# fallbacks for just these. Confirmed as of 7 Dec 2026 (every other
+# masterlist id referenced anywhere in this file has a real, complete
+# description) by scanning every MC-#### id this file or
+# data/canonical_doc_specs.json actually cites for descriptions under 15
+# characters.
+_MASTERLIST_DESCRIPTION_FALLBACK = {
+    "MC-0514": "Personal tax return transcripts for the required tax year(s) must be provided",
+    "MC-0627": "A fully executed CA Broker Fee Agreement is required",
+    "MC-0628": "A fully executed broker fee/compensation agreement disclosure is required",
+    "MC-0629": "A fully executed IL Broker Fee Agreement is required",
+    "MC-0678": "A Certificate of Occupancy is required for new construction properties, when required by the municipality",
+}
+
+
+def _masterlist_human_citation(condition_id: str) -> str:
+    """Human-readable, frontend-safe citation for one
+    data/conditions_masterlist.json condition.
+
+    Deliberately does NOT surface the file path (not a reader-facing
+    detail) or the raw `title` field, which is terse internal spreadsheet
+    shorthand (e.g. "CORR:  Pricing", "WS-  Closing:  Initial CD Request-
+    TO BE COMPLETED BY BROKER") -- instead uses the much more legible
+    `description` field, which is the actual plain-English instruction
+    text underwriters already see in the loan origination system. Added 7
+    Dec 2026 per user request: "please make it human readable ... since
+    we are pushing this to the front end it should be good.\""""
+    conditions = _load_masterlist_conditions()
+    record = conditions.get(condition_id)
+    if not record:
+        return f"NQM Funding, LLC Submission Requirements, Condition {condition_id}"
+    # Hand-written overrides take priority -- these specific ids' raw
+    # `description` text is known-bad (empty, or a dangling fragment like
+    # "For years:"), not just missing.
+    if condition_id in _MASTERLIST_DESCRIPTION_FALLBACK:
+        text = _MASTERLIST_DESCRIPTION_FALLBACK[condition_id]
+    else:
+        text = (record.get("description") or "").strip()
+    if not text:
+        text = (record.get("title") or "").strip()
+    return f"NQM Funding, LLC Submission Requirements, Condition {condition_id}: {text}"
+
+
 # Condition keys resolvable from our scenario flags. Values are matched by
 # substring against the (lowercased, space-normalized) raw condition value,
 # since the guideline extraction's value spellings vary
@@ -2753,6 +2811,66 @@ def _resolve_condition(condition: str | None, flags: dict) -> bool:
 
 _presence_classification_cache: dict[str, str] | None = None
 
+# Human-readable phrasing for each scenario flag, used to translate
+# derive_flags()' internal boolean names (e.g. "is_wholesale") into plain
+# English for the presence_requirement() clause pushed to the frontend --
+# never surface a raw flag/variable name to a reader who isn't an engineer.
+_FLAG_HUMAN_LABEL: dict[str, str] = {
+    "is_wholesale": "wholesale/TPO (broker or correspondent) transactions",
+    "is_retail": "retail-originated transactions",
+    "is_correspondent": "correspondent-channel transactions",
+    "is_llc": "loans vested in an LLC",
+    "is_noo": "non-owner-occupied (investment) properties",
+    "is_owner_occupied": "owner-occupied properties",
+    "is_purchase": "purchase transactions",
+    "is_refinance": "refinance transactions",
+    "is_new_construction": "new construction properties",
+    "is_condo": "condominium properties",
+    "is_multi_unit": "multi-unit properties",
+    "is_5_8_unit": "5-8 unit properties",
+    "is_dscr": "DSCR (investor cash flow) loans",
+    "is_bank_statement": "bank statement income programs",
+    "is_self_employed_borrower": "self-employed borrowers",
+    "is_foreign_national": "foreign national borrowers",
+    "is_permanent_resident": "permanent resident alien borrowers",
+    "is_itin": "ITIN borrowers",
+    "has_gift": "loans using gift funds",
+    "has_reo": "borrowers with other real estate owned",
+    "has_asset_statement": "loans with asset statements on file",
+    "has_bank_statement_income": "borrowers qualifying with bank statement income",
+    "has_wage_or_1099_income": "borrowers with wage or 1099 income",
+    "has_full_doc_income": "full documentation income",
+    "has_large_deposits": "accounts with large deposits that need to be sourced",
+    "has_emd_evidence": "transactions with earnest money deposit evidence on file",
+    "has_mortgage_statement_evidence": "borrowers with an existing mortgage on file",
+    "has_rent_free_letter": "borrowers living rent-free",
+    "has_appraisal_rent_schedule": "appraisals that already include a rent schedule",
+    "has_title_invoice_evidence": "files that already have title invoice evidence on file",
+    "flood_insurance_required": "properties located in a flood zone",
+    "appraisal_different_lender": "appraisals transferred from a different lender",
+    "has_any_income_data": "loans with income data on file",
+    "has_loan_application": "loans with a loan application on file",
+    "current_residence_basis": "the borrower's current residence situation",
+}
+
+
+def _humanize_triggers(triggers: list[str]) -> str:
+    """Translate a list of "flag_name=True"/"flag_name=False" internal
+    trigger strings into a plain-English scenario description, de-duped
+    and order-preserved."""
+    phrases: list[str] = []
+    for t in triggers:
+        flag, _, val = t.partition("=")
+        label = _FLAG_HUMAN_LABEL.get(flag, flag.replace("_", " "))
+        phrases.append(label if val != "False" else f"anything other than {label}")
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for p in phrases:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    return " or ".join(uniq)
+
 
 def _build_presence_classification() -> dict[str, str]:
     """For every canonical doc_type, classify WHEN it is actually injected
@@ -2828,37 +2946,28 @@ def _build_presence_classification() -> dict[str, str]:
         for key in baseline - docs_on:
             trigger_map.setdefault(key, []).append(f"{flag}=False")
     for key, triggers in trigger_map.items():
-        result.setdefault(key, (
-            f"Scenario-triggered -- required when {' or '.join(triggers)} "
-            f"(doc_rules.conditional_docs())"
-        ))
+        result.setdefault(key, f"Required only for {_humanize_triggers(triggers)}.")
 
     for cat_key, doc in _eligibility_category_doc_map().items():
         key = _canon(doc["document_type"])
         result.setdefault(key, (
-            f"Eligibility-engine-gated -- required when this loan's own "
-            f"eligibility engine output flags \"{cat_key}\" as a Minimum "
-            f"Required Document for the qualifying program (varies "
-            f"loan-to-loan, not a fixed scenario flag; "
-            f"doc_rules._eligibility_category_doc_map())"
+            f"Required when this loan's eligibility and documentation review "
+            f"identifies it as needed for the specific loan program "
+            f'(category: "{cat_key.title()}").'
         ))
 
     income_patterns = [
-        ("bank statement income (income_doc_type contains \"bank statement\")", "bank statement", "wage earner"),
-        ("P&L income (income_doc_type contains \"p&l\"/\"profit\")", "profit and loss cpa", "self employed"),
-        ("1099 income (income_doc_type contains \"1099\")", "1099", "wage earner"),
-        ("asset-based qualification (income_doc_type contains \"asset\")", "asset", "wage earner"),
-        ("full documentation, self-employed borrower", "full documentation", "self employed"),
-        ("full documentation, wage-earner borrower", "full documentation", "wage earner"),
+        ("bank statement income", "bank statement", "wage earner"),
+        ("profit & loss (P&L) income", "profit and loss cpa", "self employed"),
+        ("1099 income", "1099", "wage earner"),
+        ("asset-based qualification", "asset", "wage earner"),
+        ("full documentation income for a self-employed borrower", "full documentation", "self employed"),
+        ("full documentation income for a wage-earning (W-2) borrower", "full documentation", "wage earner"),
     ]
     for label, resolved_doc, borrower_type in income_patterns:
         for d in _income_docs_for_entry(resolved_doc, borrower_type):
             key = _canon(d["document_type"])
-            result.setdefault(key, (
-                f"Income-profile-driven -- required when the borrower's "
-                f"resolved income documentation type is {label} "
-                f"(doc_rules.derive_income_docs())"
-            ))
+            result.setdefault(key, f"Required when the borrower qualifies using {label}.")
 
     return result
 
@@ -2885,9 +2994,8 @@ def presence_requirement(doc_type: str) -> str:
     if key in classification:
         return classification[key]
     return (
-        "No deterministic trigger found in doc_rules.py -- only ever "
-        "generated when an LLM module judges it relevant to this specific "
-        "loan's facts"
+        "Required only in certain scenarios, based on the specific facts "
+        "of this loan file."
     )
 
 
@@ -2935,10 +3043,7 @@ def guideline_source_reference(doc_type: str) -> str:
         return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(headings)
     masterlist_ids = entry.get("source_masterlist_ids")
     if masterlist_ids:
-        return "; ".join(
-            f"data/conditions_masterlist.json {m['id']} ({m['title']})"
-            for m in masterlist_ids
-        )
+        return "; ".join(_masterlist_human_citation(m["id"]) for m in masterlist_ids)
     return ""
 
 
