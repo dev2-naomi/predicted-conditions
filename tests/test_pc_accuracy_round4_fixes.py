@@ -1369,27 +1369,29 @@ class TestGuidelineReferenceOutputField:
         from tools.doc_rules import guideline_source_reference
         assert guideline_source_reference("not a real doc type at all") == ""
 
-    def test_apply_guideline_canonicalization_fills_guideline_reference(self):
+    def test_apply_guideline_canonicalization_embeds_per_spec_reference(self):
+        """9 Dec 2026: the citation moved from one whole-document
+        `guideline_reference` string onto each `specifications` entry
+        individually, tagging the SPECIFIC guidelines.md heading that one
+        requirement came from (not every heading the doc_type could ever
+        cite) -- see tools.doc_rules.guideline_canonical_specs /
+        _build_spec_guideline_lookup."""
         from tools.doc_rules import apply_guideline_canonicalization
         docs = [{"document_type": "Credit Report", "specifications": [],
                  "reasons_needed": [], "guideline_reference": ""}]
         apply_guideline_canonicalization(
             docs, _ss(), canonical_fn=_canonical_doc_type,
         )
-        assert docs[0]["guideline_reference"] != ""
-        assert "CREDIT REPORT" in docs[0]["guideline_reference"]
-
-    def test_apply_guideline_canonicalization_does_not_overwrite_existing_reference(self):
-        """A real module-sourced citation (source_guideline -> guideline_reference,
-        see normalize.py) must never be clobbered by the generic per-doc_type one."""
-        from tools.doc_rules import apply_guideline_canonicalization
-        docs = [{"document_type": "Credit Report", "specifications": [],
-                 "reasons_needed": [],
-                 "guideline_reference": "already set by an LLM module"}]
-        apply_guideline_canonicalization(
-            docs, _ss(), canonical_fn=_canonical_doc_type,
-        )
-        assert docs[0]["guideline_reference"] == "already set by an LLM module"
+        specs = docs[0]["specifications"]
+        assert specs, "Credit Report should have resolved specs for this scenario"
+        assert all(isinstance(s, dict) and "guideline_reference" in s for s in specs)
+        refs = {s["guideline_reference"] for s in specs if s["guideline_reference"]}
+        assert refs, "at least one spec should carry a real citation"
+        assert any("NQM Funding, LLC Underwriting Guidelines:" in r for r in refs)
+        # The doc-level field itself is no longer touched by this function
+        # -- tools.merger_tools.attach_per_spec_guideline_references (run
+        # later, in generate_final_output) is what removes it.
+        assert docs[0]["guideline_reference"] == ""
 
     def test_new_construction_docs_carry_explicit_mc_id_citations(self):
         flags = _flags(property={"is_new_construction": True})

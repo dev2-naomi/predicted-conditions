@@ -691,7 +691,12 @@ _CANONICAL_FIELDS: dict[str, Any] = {
     "tags": [],
     "applicable_parties": [],
     "description": "",
-    "guideline_reference": "",
+    # When this document is actually required (always / scenario-triggered
+    # / eligibility-engine-gated / income-profile-driven / no deterministic
+    # trigger) -- see tools.doc_rules.presence_requirement(). Added 7 Dec
+    # 2026; split out from guideline_reference into its own field 9 Dec
+    # 2026 once that field itself became per-specification.
+    "presence_requirement": "",
     # Per-spec cross-document consistency check results (populated by
     # run_satisfaction_pass for any spec carrying a `cross_references` flag
     # in data/canonical_doc_specs.json — see tools/doc_rules.py's
@@ -738,8 +743,12 @@ def normalize_document_structure(dr: dict) -> dict:
     if "borrower_name" in dr and not dr.get("applicable_parties"):
         bn = dr["borrower_name"]
         dr["applicable_parties"] = [bn] if isinstance(bn, str) else bn
-    if "source_guideline" in dr and not dr.get("guideline_reference"):
-        dr["guideline_reference"] = dr["source_guideline"]
+    # NOTE: "source_guideline" -> "guideline_reference" merge removed 9 Dec
+    # 2026 along with the whole-document guideline_reference field itself
+    # (see tools.merger_tools.attach_per_spec_guideline_references) -- the
+    # citation now lives per-item on specifications/satisfied_specifications
+    # instead. "source_guideline" stays in _DROP_FIELDS below so an LLM
+    # that still emits it is silently ignored rather than erroring.
 
     for field, default in _CANONICAL_FIELDS.items():
         val = dr.get(field)

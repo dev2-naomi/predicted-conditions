@@ -3144,21 +3144,25 @@ def guideline_source_reference(doc_type: str) -> str:
 
 
 def apply_presence_annotation(docs: list[dict], canonical_fn=None) -> int:
-    """Append a `presence_requirement()` clause onto every document
-    request's `guideline_reference`, mutating in place. Runs over ALL
-    documents (not just ones covered by data/canonical_doc_specs.json),
-    since presence/trigger classification comes from mandatory_docs() /
-    conditional_docs() / _eligibility_category_doc_map() /
-    _income_docs_for_entry(), independent of whether a guideline-text
-    citation exists for that doc type.
+    """Stamp `presence_requirement()`'s clause onto every document
+    request's own `presence_requirement` field, mutating in place. Runs
+    over ALL documents (not just ones covered by
+    data/canonical_doc_specs.json), since presence/trigger classification
+    comes from mandatory_docs() / conditional_docs() /
+    _eligibility_category_doc_map() / _income_docs_for_entry(),
+    independent of whether a guideline-text citation exists for that doc
+    type.
 
-    Appended as " | Presence: ..." onto whatever guideline_reference
-    already holds -- never overwrites or replaces the existing citation,
-    only adds the supplemental "when is this actually required" fact next
-    to it. If guideline_reference was empty (no genuine citation, e.g.
-    Borrowers Authorization / Title Invoice), the presence clause still
-    gets added on its own, clearly labeled "Presence:" so it's never
-    mistaken for a fabricated guidelines.md/masterlist citation.
+    Originally appended as " | Presence: ..." onto the whole-document
+    `guideline_reference` field -- moved to its own dedicated field 9 Dec
+    2026 when `guideline_reference` was retired in favor of a per-
+    REQUIREMENT citation on each entry in `specifications`/
+    `satisfied_specifications` (see
+    tools.merger_tools.attach_per_spec_guideline_references). Presence
+    answers a different question ("when is this document required at
+    all") than a guideline citation ("where did this specific requirement
+    text come from"), so it never belonged jammed into the same string in
+    the first place -- this split just makes that explicit.
 
     Returns the number of documents annotated. Added 7 Dec 2026 per user
     request: "are those always present? ... can we append it [to the
@@ -3169,35 +3173,99 @@ def apply_presence_annotation(docs: list[dict], canonical_fn=None) -> int:
         if not raw_type:
             continue
         ct = canonical_fn(raw_type.strip().lower()) if canonical_fn else raw_type.strip().lower()
-        note = presence_requirement(ct)
-        existing = (dr.get("guideline_reference") or "").strip()
-        presence_clause = f"Presence: {note}"
-        if existing:
-            if "Presence:" not in existing:
-                dr["guideline_reference"] = f"{existing} | {presence_clause}"
-                touched += 1
-        else:
-            dr["guideline_reference"] = presence_clause
+        if not dr.get("presence_requirement"):
+            dr["presence_requirement"] = presence_requirement(ct)
             touched += 1
     return touched
 
 
-def guideline_canonical_specs(doc_type: str, flags: dict) -> list[str] | None:
+_spec_guideline_lookup_cache: dict[str, dict[str, str]] | None = None
+
+
+def _build_spec_guideline_lookup() -> dict[str, dict[str, str]]:
+    """Build {canonical_doc_type: {item_text: guideline_reference}} for
+    every item in every data/canonical_doc_specs.json entry -- the per-
+    REQUIREMENT citation (not the old per-DOCUMENT one) used throughout
+    this module.
+
+    Citation source per item, checked in order:
+    1. The item's own `heading` (data/guidelines.md section this specific
+       requirement was extracted from -- see tag_headings-style tooling
+       that populated this field 9 Dec 2026; previously only tracked in
+       aggregate across the whole doc_type, which is exactly the "per
+       document instead of per requirement" problem this function fixes).
+    2. The doc_type's single `source_masterlist_ids` entry, when present
+       (e.g. Form 1040, Payoff Statement) -- these doc_types have no
+       guidelines.md heading at all, just one masterlist condition that
+       covers every item, so every item gets the SAME citation.
+    3. "" when neither source exists (e.g. Title Invoice, Borrowers
+       Authorization) -- honest absence, not a fabricated citation.
+
+    Keyed by text (not position) since the same text is carried verbatim
+    from guideline_canonical_specs() all the way through
+    specifications/satisfied_specifications (this doc_type family
+    deliberately never gets LLM-reworded -- see this module's "Layer 5"
+    comment above), so a late-stage, source-of-truth lookup by text can
+    always recover the right per-item citation even after a spec has been
+    moved into satisfied_specifications by a completely different
+    function/module."""
+    lib = _load_guideline_specs()
+    out: dict[str, dict[str, str]] = {}
+    for doc_type, entry in lib.items():
+        masterlist_ids = entry.get("source_masterlist_ids")
+        doc_level_fallback = (
+            _masterlist_human_citation(masterlist_ids[0]["id"])
+            if masterlist_ids else ""
+        )
+        per_item: dict[str, str] = {}
+        for item in entry.get("items", []):
+            text = item.get("text")
+            if not text:
+                continue
+            heading = item.get("heading")
+            if heading:
+                per_item[text] = f"NQM Funding, LLC Underwriting Guidelines: {heading}"
+            else:
+                per_item[text] = doc_level_fallback
+        out[doc_type] = per_item
+    return out
+
+
+def _spec_guideline_lookup() -> dict[str, dict[str, str]]:
+    global _spec_guideline_lookup_cache
+    if _spec_guideline_lookup_cache is None:
+        _spec_guideline_lookup_cache = _build_spec_guideline_lookup()
+    return _spec_guideline_lookup_cache
+
+
+def guideline_canonical_specs(doc_type: str, flags: dict) -> list[dict] | None:
     """Return the deterministic, guideline-sourced specifications list for
     this canonical doc_type given the current scenario's flags, or None if
     this doc type isn't covered by the guideline-sourced library (caller
-    should leave `specifications` untouched in that case)."""
+    should leave `specifications` untouched in that case).
+
+    Each item is {"text": ..., "guideline_reference": ...} -- the per-
+    REQUIREMENT citation (e.g. "NQM Funding, LLC Underwriting Guidelines:
+    DISPUTED ACCOUNTS"), not one blanket citation listing every heading
+    the whole document_type touches. Added 9 Dec 2026 per user request:
+    "instead of the entire document it's the specifications of that
+    document ... we tag the specific header where that condition stemmed
+    from" -- previously `specifications` was a flat list[str] and the
+    citation lived separately on the document's own `guideline_reference`
+    field, aggregating ALL of the doc_type's headings regardless of which
+    one actually backed a given spec (see _build_spec_guideline_lookup)."""
     lib = _load_guideline_specs()
     entry = lib.get(doc_type)
     if not entry:
         return None
-    out: list[str] = []
+    lookup = _spec_guideline_lookup().get(doc_type, {})
+    out: list[dict] = []
     for item in entry.get("items", []):
         text = item.get("text")
         if not text:
             continue
         if _resolve_condition(item.get("condition"), flags):
-            out.append(text)
+            out.append({"text": text, "guideline_reference": lookup.get(text, "")})
     return out
 
 
@@ -3321,21 +3389,24 @@ def apply_guideline_canonicalization(
             # on file and nothing further needs verifying." A single
             # generic fallback item keeps that distinction visible instead
             # of silently emitting zero requirements.
-            specs = [
-                f"{(dr.get('document_type') or 'Document').strip()} must be present in the file "
-                "and consistent with the loan application"
-            ]
+            specs = [{
+                "text": (
+                    f"{(dr.get('document_type') or 'Document').strip()} must be "
+                    "present in the file and consistent with the loan application"
+                ),
+                "guideline_reference": "",
+            }]
         dr["specifications"] = specs
-        # Surface which guidelines.md section(s) this doc_type's
-        # specifications were extracted from — only fills the gap when no
-        # LLM module already supplied one (normalize.py's "source_guideline"
-        # ->"guideline_reference" merge honors the same "don't overwrite a
-        # real value" convention), so a genuinely module-sourced citation
-        # is never clobbered by this generic per-doc_type one.
-        if not dr.get("guideline_reference"):
-            ref = guideline_source_reference(ct)
-            if ref:
-                dr["guideline_reference"] = ref
+        # NOTE: this used to also stamp a single, whole-document
+        # `guideline_reference` here (joining every heading this doc_type
+        # touches). That's now replaced by the per-item citations already
+        # embedded in `specs` above (see guideline_canonical_specs /
+        # _build_spec_guideline_lookup) -- removed 9 Dec 2026 per user
+        # request to tag "the specific header where that condition stemmed
+        # from" rather than the whole document. See
+        # tools.merger_tools.attach_per_spec_guideline_references, which
+        # finishes the job for document_requests NOT covered by this
+        # library (hardcoded masterlist-literal docs / pure LLM freeform).
         # Internal-only field (never reaches final output — see
         # tools/shared/normalize.py's _CANONICAL_FIELDS projection, which
         # intentionally doesn't preserve underscore-prefixed keys) carrying

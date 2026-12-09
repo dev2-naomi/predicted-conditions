@@ -34,6 +34,14 @@ from tools.merger_tools import (
 )
 
 
+def _texts(specs) -> list[str]:
+    """guideline_canonical_specs() returns [{"text", "guideline_reference"},
+    ...] (per-requirement citation, added 9 Dec 2026) -- this test file
+    predates that change and asserts purely on wording, so extract just
+    the text for every existing assertion below."""
+    return [s["text"] if isinstance(s, dict) else s for s in specs]
+
+
 def _base_ss(**overrides):
     ss = {
         "purpose": "Purchase",
@@ -56,7 +64,7 @@ class TestFloodZoneFromSubmittedDocument:
         ])
         flags = derive_flags(ss)
         assert flags["flood_insurance_required"] is False
-        specs = guideline_canonical_specs("flood hazard determination", flags)
+        specs = _texts(guideline_canonical_specs("flood hazard determination", flags))
         joined = " ".join(specs).lower()
         assert "minimum flood insurance coverage must be the lower of" not in joined
         # The unconditioned "must be present"-style items still apply.
@@ -91,33 +99,33 @@ class TestFloodZoneFromSubmittedDocument:
 class TestHazardInsurancePerPerilConsolidation:
     def test_no_individual_peril_lines_remain(self):
         flags = derive_flags(_base_ss())
-        specs = guideline_canonical_specs("hazard insurance", flags)
+        specs = _texts(guideline_canonical_specs("hazard insurance", flags))
         assert not any(s == "Hazard insurance must include coverage for hail." for s in specs)
         assert not any("coverage for windstorm" in s and "including" not in s for s in specs)
 
     def test_one_consolidated_standard_coverage_line_present(self):
         flags = derive_flags(_base_ss())
-        specs = guideline_canonical_specs("hazard insurance", flags)
+        specs = _texts(guideline_canonical_specs("hazard insurance", flags))
         assert any("standard extended coverage" in s.lower() for s in specs)
 
 
 class TestW2NoLongerBleedsOtherDocumentRequirements:
     def test_w2_has_no_paystub_specific_items(self):
         flags = derive_flags(_base_ss())
-        specs = guideline_canonical_specs("w2", flags)
+        specs = _texts(guideline_canonical_specs("w2", flags))
         assert not any("pay stubs must" in s.lower() for s in specs)
         assert not any("30 days of paystubs" in s.lower() for s in specs)
 
     def test_w2_has_no_4506c_items(self):
         flags = derive_flags(_base_ss())
-        specs = guideline_canonical_specs("w2", flags)
+        specs = _texts(guideline_canonical_specs("w2", flags))
         assert not any("4506" in s for s in specs)
 
     def test_w2_still_has_its_own_form_specific_items(self):
         ss = _base_ss(income_profile={"income_doc_label": "Full Documentation"})
         flags = derive_flags(ss)
         assert flags["has_full_doc_income"] is True
-        specs = guideline_canonical_specs("w2", flags)
+        specs = _texts(guideline_canonical_specs("w2", flags))
         assert any("w-2s must be typed" in s.lower() for s in specs)
 
 
@@ -128,14 +136,14 @@ class TestEMDCheckEitherOr:
         ])
         flags = derive_flags(ss)
         assert flags["has_emd_evidence"] is True
-        specs = guideline_canonical_specs("emd check", flags)
+        specs = _texts(guideline_canonical_specs("emd check", flags))
         assert not any("has not yet cleared" in s for s in specs)
         assert any("has cleared the bank" in s for s in specs)
 
     def test_no_evidence_keeps_not_yet_cleared_branch_open(self):
         flags = derive_flags(_base_ss())
         assert flags["has_emd_evidence"] is False
-        specs = guideline_canonical_specs("emd check", flags)
+        specs = _texts(guideline_canonical_specs("emd check", flags))
         assert any("has not yet cleared" in s for s in specs)
 
 
@@ -170,7 +178,10 @@ class TestEveryConditionHasAtLeastOneRequirement:
 
         assert touched == 1
         assert docs[0]["specifications"], "specifications must never be empty"
-        assert "must be present in the file" in docs[0]["specifications"][0]
+        fallback = docs[0]["specifications"][0]
+        assert "must be present in the file" in (
+            fallback["text"] if isinstance(fallback, dict) else fallback
+        )
 
 
 class TestSingleUnitNo24UnitFormRequirement:
@@ -183,7 +194,7 @@ class TestSingleUnitNo24UnitFormRequirement:
         ss = _base_ss(property={"property_type": "Single Family"})
         flags = derive_flags(ss)
         assert flags["is_multi_unit"] is False
-        specs = guideline_canonical_specs("appraisal report", flags)
+        specs = _texts(guideline_canonical_specs("appraisal report", flags))
         assert not any(
             "2-4" in s or "small residential income property" in s.lower()
             for s in specs
@@ -193,7 +204,7 @@ class TestSingleUnitNo24UnitFormRequirement:
         ss = _base_ss(property={"property_type": "4 Unit"})
         flags = derive_flags(ss)
         assert flags["is_multi_unit"] is True
-        specs = guideline_canonical_specs("appraisal report", flags)
+        specs = _texts(guideline_canonical_specs("appraisal report", flags))
         assert any(
             "small residential income property" in s.lower() for s in specs
         )

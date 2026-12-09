@@ -1208,12 +1208,14 @@ def merge_document_requests(
     # verify legibility/clarity/photo-identity from extracted data alone).
     stripped_quality_specs = _strip_image_quality_specs(merged)
 
-    # Append a "Presence: ..." clause onto every document's
-    # guideline_reference explaining WHEN it's actually required (always /
-    # scenario-triggered / eligibility-engine-gated / income-profile-driven
-    # / no deterministic trigger at all) — supplemental to the existing
-    # citation, never overwrites it. Runs over every document regardless of
-    # canonical-library coverage. Added 7 Dec 2026 per user request.
+    # Stamp a `presence_requirement` field on every document explaining
+    # WHEN it's actually required (always / scenario-triggered /
+    # eligibility-engine-gated / income-profile-driven / no deterministic
+    # trigger at all). Runs over every document regardless of canonical-
+    # library coverage. Added 7 Dec 2026 per user request; moved off the
+    # shared guideline_reference field onto its own dedicated field 9 Dec
+    # 2026 once guideline_reference itself became per-specification (see
+    # attach_per_spec_guideline_references below).
     presence_annotated_count = apply_presence_annotation(merged, canonical_fn=_canonical_doc_type)
 
     sources_summary = ", ".join(
@@ -5696,6 +5698,88 @@ def enrich_category_ids(
         dr["category_ids"] = merged_ids
 
 
+def attach_per_spec_guideline_references(docs: list[dict]) -> int:
+    """Convert every document_request's `specifications` and
+    `satisfied_specifications` entries into structured
+    {..., "guideline_reference": ...} dicts carrying a citation scoped to
+    that ONE requirement, then drop the old whole-document
+    `guideline_reference` field. Mutates in place. Returns the number of
+    documents touched.
+
+    Added 9 Dec 2026 per user request: "instead of the entire document
+    it's the specifications of that document ... we tag the specific
+    header where that condition stemmed from" -- previously one
+    `guideline_reference` string on the document aggregated EVERY
+    guidelines.md heading that doc_type's specs could ever come from (e.g.
+    Credit Report cited all 11 of its headings on every single spec,
+    whether that spec was about disputed accounts or tradelines).
+
+    Runs LATE (tools.merger_tools.generate_final_output, after
+    cross_check_satisfaction has already finished moving specs into
+    satisfied_specifications) so it sees the final shape of both lists
+    regardless of which upstream function/module produced them:
+
+    - For doc_types covered by data/canonical_doc_specs.json,
+      tools.doc_rules.guideline_canonical_specs() already embeds the
+      right per-item citation directly into `specifications` at
+      STEP_08-merge time -- those entries are left untouched here. But a
+      spec that has since been MOVED into satisfied_specifications only
+      carries {"specification", "reason", ...} (the functions that do
+      that move only ever copied the text, not the whole dict), so its
+      citation is recovered here via a text-keyed lookup
+      (tools.doc_rules._spec_guideline_lookup) against the same
+      canonical_doc_specs.json data -- safe because that family of
+      doc_types never gets its spec TEXT reworded between creation and
+      final output (see doc_rules.py's "Layer 5" module comment).
+    - For doc_types NOT covered by that library (e.g. the dozen
+      hardcoded data/conditions_masterlist.json-cited documents like
+      FNMA Form 1007 / Closing Protection Letter, or pure LLM-freeform
+      documents with no citation at all), every one of that document's
+      specs gets the SAME single citation the whole document already had
+      (whatever tools.doc_rules.conditional_docs() set at creation, or ""
+      if none) -- there's no finer-grained source to split it by, so
+      "repeat the one real citation on every spec" is the honest
+      per-user-request answer ("everywhere" scope) rather than leaving
+      those documents on the old whole-document field."""
+    from tools.doc_rules import _spec_guideline_lookup
+
+    lookup = _spec_guideline_lookup()
+    touched = 0
+    for dr in docs:
+        ct = _canonical_doc_type((dr.get("document_type") or "").strip().lower())
+        doc_lookup = lookup.get(ct, {})
+        doc_level_ref = (dr.pop("guideline_reference", "") or "").strip()
+
+        new_specs = []
+        for spec in dr.get("specifications") or []:
+            if isinstance(spec, dict) and "guideline_reference" in spec:
+                new_specs.append(spec)
+                continue
+            text = _spec_text(spec)
+            new_specs.append({
+                "text": text,
+                "guideline_reference": doc_lookup.get(text, doc_level_ref),
+            })
+        dr["specifications"] = new_specs
+
+        new_sat = []
+        for item in dr.get("satisfied_specifications") or []:
+            if isinstance(item, dict):
+                text = item.get("specification") or _spec_text(item)
+                ref = item.get("guideline_reference") or doc_lookup.get(text, doc_level_ref)
+                new_sat.append({**item, "specification": text, "guideline_reference": ref})
+            else:
+                text = _spec_text(item)
+                new_sat.append({
+                    "specification": text,
+                    "reason": "",
+                    "guideline_reference": doc_lookup.get(text, doc_level_ref),
+                })
+        dr["satisfied_specifications"] = new_sat
+        touched += 1
+    return touched
+
+
 @tool
 def generate_final_output(
     tool_call_id: Annotated[str, InjectedToolCallId] = "",
@@ -5725,6 +5809,14 @@ def generate_final_output(
     # fields that normalize_document_structure's field allow-list strips.
     # See assign_confidence_scores's docstring for the scoring rules.
     assign_confidence_scores(document_requests)
+
+    # Convert the whole-document `guideline_reference` into a per-
+    # REQUIREMENT citation on each specifications/satisfied_specifications
+    # entry (and drop the old field) -- must run before
+    # normalize_document_structure below so the new per-spec dicts aren't
+    # mistaken for the field's old flat-string default. See
+    # attach_per_spec_guideline_references' docstring.
+    attach_per_spec_guideline_references(document_requests)
 
     # Enforce consistent field schema on every document request
     document_requests = [normalize_document_structure(dr) for dr in document_requests]

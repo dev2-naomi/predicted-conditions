@@ -33,6 +33,7 @@ from typing import Any
 from tools.merger_tools import (
     assign_confidence_scores,
     assign_statuses,
+    attach_per_spec_guideline_references,
     enrich_category_ids,
     run_satisfaction_pass,
 )
@@ -95,20 +96,28 @@ def _rebuild_display(dr: dict, borrower_display: dict | None) -> dict:
         if isinstance(item, dict):
             text = item.get("specification", "")
             reason = (item.get("reason") or "").strip()
+            ref = (item.get("guideline_reference") or "").strip()
         else:
-            text, reason = str(item), ""
+            text, reason, ref = str(item), "", ""
         if not text:
             continue
         base = _aus_restyle_spec(text).rstrip(".")
-        styled_sats.append(f"{base} — {reason}" if reason
-                            else f"{base} — confirmed by submitted document.")
+        styled = (f"{base} — {reason}" if reason
+                  else f"{base} — confirmed by submitted document.")
+        if ref:
+            styled += f" (Source: {ref})"
+        styled_sats.append(styled)
     display["satisfied_requirements"] = styled_sats
 
     styled_reqs: list[str] = []
     for spec in dr.get("specifications") or []:
         text = _spec_text(spec)
+        ref = (spec.get("guideline_reference") or "").strip() if isinstance(spec, dict) else ""
         if text:
-            styled_reqs.append(_aus_restyle_spec(text))
+            styled = _aus_restyle_spec(text)
+            if ref:
+                styled = styled.rstrip(".") + f" (Source: {ref})."
+            styled_reqs.append(styled)
     display["documentation_requirements"] = styled_reqs
 
     # Point back to the co-borrower manifest file(s) that satisfied this condition.
@@ -182,6 +191,19 @@ def build_party_document_requests(
     # manifest borrower_final_docs pass. See assign_confidence_scores's
     # docstring.
     assign_confidence_scores(docs)
+
+    # Same per-requirement guideline-citation conversion
+    # generate_final_output runs for the (whole-manifest) borrower pass —
+    # must re-run here too since this party's specifications/
+    # satisfied_specifications were just independently re-split above
+    # against ONLY this party's own documents (_restore_full_specifications
+    # at the top of this function folds any already-satisfied spec back in
+    # as a bare string, losing whatever dict shape it had, so this can't
+    # just be inherited from canonical_docs). Safe to call even if
+    # generate_final_output already converted these same dicts upstream —
+    # see attach_per_spec_guideline_references' docstring for why it's a
+    # no-op on already-structured entries.
+    attach_per_spec_guideline_references(docs)
 
     # Map borrower final display blocks by their (renamed) document_type so we
     # can reuse styling.
