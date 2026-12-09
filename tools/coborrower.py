@@ -123,6 +123,11 @@ def _rebuild_display(dr: dict, borrower_display: dict | None) -> dict:
     # Point back to the co-borrower manifest file(s) that satisfied this condition.
     display["document_ids"] = dr.get("document_ids") or []
 
+    # Same reasoning as presentation_tools.style_document_requests — the
+    # frontend renders only `display`, so presence_requirement must be
+    # copied in here too, not left only on the root-level dr.
+    display["presence_requirement"] = dr.get("presence_requirement") or ""
+
     return display
 
 
@@ -249,6 +254,12 @@ def _fold_party_into_display(dr: dict) -> None:
         dr["display"] = display
     display["party"] = dr.get("party", "borrower")
     display["document_ids"] = dr.get("document_ids") or []
+    # Same unconditional re-sync as above, for the same reason: on a run
+    # that ends at STEP_08 (no style_document_requests call), display would
+    # otherwise never get presence_requirement even though the root-level
+    # field is already populated.
+    if not display.get("presence_requirement"):
+        display["presence_requirement"] = dr.get("presence_requirement") or ""
 
 
 # ---------------------------------------------------------------------------

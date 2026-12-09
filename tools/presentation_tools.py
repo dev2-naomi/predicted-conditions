@@ -163,6 +163,8 @@ def style_document_requests(
             - document_type: str matching an existing document_request
             - display: dict with document_heading, documentation_requirements,
               reason_for_requirement, review_notes, satisfied_requirements
+              (document_ids and presence_requirement are stamped in
+              automatically after merging -- don't bother generating them)
     """
     s = state or {}
     final_output: dict = dict(s.get("final_output") or {})
@@ -224,6 +226,13 @@ def style_document_requests(
         # --- Surface the manifest document UUID(s) that satisfied this
         # condition so the frontend can deep-link to the exact uploaded file. ---
         display["document_ids"] = dr.get("document_ids") or []
+
+        # --- Surface when this document is actually required (e.g. "only
+        # for wholesale/TPO transactions") -- see tools.doc_rules.
+        # presence_requirement(). Previously only lived on the root-level
+        # dr["presence_requirement"], which the frontend never reads since
+        # it renders exclusively from `display` (added 9 Dec 2026). ---
+        display["presence_requirement"] = dr.get("presence_requirement") or ""
 
         # --- Authoritative split: derive the two requirement lists directly
         # from the raw specifications / satisfied_specifications produced by
