@@ -106,7 +106,6 @@
       "APPRAISALS",
       "APPRAISAL REQUIREMENTS",
       "APPRAISAL REQUIREMENTS 1-4 UNIT RESIDENTIAL",
-      "APPRAISAL REQUIREMENTS MULTI 5-8 UNIT",
       "AGE OF APPRAISAL AND APPRAISAL UPDATES",
       "APPRAISAL REPORT REQUIREMENTS",
       "APPRAISAL INDEPENDENCE POLICY STATEMENT"
@@ -258,22 +257,22 @@
       {
         "text": "Appraisal must use FHLMC 71A",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "APPRAISAL REQUIREMENTS"
       },
       {
         "text": "Appraisal must use FHLMC 71B for loan amounts < $750,000",
         "condition": "property_units=5-8 AND loan_amount<750000",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "AGE OF APPRAISAL AND APPRAISAL UPDATES"
       },
       {
         "text": "Narrative report is required",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "APPRAISAL REQUIREMENTS"
       },
       {
         "text": "Full interior inspection of each unit is required",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "APPRAISAL REQUIREMENTS 1-4 UNIT RESIDENTIAL"
       },
       {
         "text": "Rent roll must be included with the appraisal report",
@@ -288,17 +287,17 @@
       {
         "text": "Photos of subject including exterior/interior and street scene must be included",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "APPRAISAL REQUIREMENTS 1-4 UNIT RESIDENTIAL"
       },
       {
         "text": "Aerial photo must be included",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "AGE OF APPRAISAL AND APPRAISAL UPDATES"
       },
       {
         "text": "Sketch or floor plan of typical units must be included",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "APPRAISAL REQUIREMENTS 1-4 UNIT RESIDENTIAL"
       },
       {
         "text": "Map must be included",
@@ -308,7 +307,7 @@
       {
         "text": "Appraiser's qualifications must be included",
         "condition": "property_units=5-8",
-        "heading": "APPRAISAL REPORT REQUIREMENTS"
+        "heading": "AGE OF APPRAISAL AND APPRAISAL UPDATES"
       },
       {
         "text": "Appraisal order date may NOT be prior to initial signed dated borrowers Application and 'Intent to Proceed' issued with the initial application and disclosure package",
@@ -342,12 +341,12 @@
       {
         "text": "Coverage must provide for claims to be settled on a replacement cost basis.",
         "condition": null,
-        "heading": "MINIMUM HAZARD INSURANCE COVERAGE"
+        "heading": "DETERMINING THE AMOUNT OF REQUIRED HAZARD COVERAGE"
       },
       {
         "text": "Property insurance policies that provide for claims to be settled on an actual cash value basis are not acceptable.",
         "condition": null,
-        "heading": "MINIMUM HAZARD INSURANCE COVERAGE"
+        "heading": "EVIDENCE OF HAZARD INSURANCE"
       },
       {
         "text": "Policy must be effective for at least 60 days after the date of funding.",
@@ -462,12 +461,12 @@
       {
         "text": "Processor's certification must include the insurance company's complete information.",
         "condition": "processor_certification_used=true",
-        "heading": "DETERMINING THE AMOUNT OF REQUIRED HAZARD COVERAGE"
+        "heading": "EVIDENCE OF HAZARD INSURANCE"
       },
       {
         "text": "Processor's certification must include subject property address.",
         "condition": "processor_certification_used=true",
-        "heading": "DETERMINING THE AMOUNT OF REQUIRED HAZARD COVERAGE"
+        "heading": "EVIDENCE OF HAZARD INSURANCE"
       },
       {
         "text": "Processor's certification must confirm the replacement cost amount determined by the insurer.",
@@ -477,7 +476,7 @@
       {
         "text": "Processor's certification must be signed and dated by the processor.",
         "condition": "processor_certification_used=true",
-        "heading": "DETERMINING THE AMOUNT OF REQUIRED HAZARD COVERAGE"
+        "heading": "EVIDENCE OF HAZARD INSURANCE"
       },
       {
         "text": "Hazard insurance policy must not be expired -- effective dates must cover the anticipated closing date",
@@ -827,7 +826,7 @@
   "borrower certification as to business purpose": {
     "source_headings": [
       "BUSINESS PURPOSE FORMS",
-      "INVESTMENT PROPERTY & BUSINESS PURPOSE LOANS"
+      "INVESTMENT PROPERTY AND BUSINESS PURPOSE LOANS"
     ],
     "items": [
       {
@@ -843,7 +842,7 @@
       {
         "text": "The Property must not and cannot be occupied by a borrower, any member of the borrower's LLC, or any family member",
         "condition": "loan_type=business_purpose",
-        "heading": "INVESTMENT PROPERTY & BUSINESS PURPOSE LOANS"
+        "heading": "INVESTMENT PROPERTY AND BUSINESS PURPOSE LOANS"
       },
       {
         "text": "Compliance Agreement – DSCR Loans or equivalent form is required",
@@ -873,7 +872,7 @@
       {
         "text": "Investment properties and all DSCR loans must be Business Purpose and processed as non-TRID transactions",
         "condition": "channel=retail_or_wholesale",
-        "heading": "BUSINESS PURPOSE FORMS"
+        "heading": "INVESTMENT PROPERTY AND BUSINESS PURPOSE LOANS"
       }
     ]
   },
@@ -887,7 +886,7 @@
       {
         "text": "Corporate lease agreements are acceptable with lease terms consistent with typical market standards and will be subject to standard market rent verification.",
         "condition": null,
-        "heading": "LEASE REQUIREMENTS"
+        "heading": "LEASEHOLD ESTATES"
       },
       {
         "text": "Lease agreements that allow single room occupancy or boarder leases are not permitted.",
@@ -918,160 +917,158 @@
   },
   "rental income calculations worksheet": {
     "source_headings": [
-      "RENTAL INCOME REQUIREMENTS",
-      "MULTI 5-8 UNIT RENTAL INCOME REQUIREMENTS",
-      "RENTAL INCOME ON THE TAX RETURNS",
-      "RENTAL INCOME NOT ON TAX RETURNS",
-      "SHORT TERM RENTAL (NON DSCR)",
+      "LONG TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR",
       "NO RATIO RENTAL INCOME REQUIREMENTS",
-      "SHORT TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR",
-      "LONG TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
+      "RENTAL INCOME – TAX RETURNS PROVIDED",
+      "RENTAL INCOME – NO TAX RETURNS",
+      "SHORT TERM RENTAL (NON DSCR)",
+      "SHORT TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
     ],
     "items": [
       {
         "text": "Reduce qualifying rents by any management fee reflected on the appraisal report.",
         "condition": null,
-        "heading": "RENTAL INCOME REQUIREMENTS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Use lower of estimated market rent or lease agreement.",
         "condition": "loan_purpose=refinance",
-        "heading": "RENTAL INCOME REQUIREMENTS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Use the estimated market rent.",
         "condition": "loan_purpose=purchase",
-        "heading": "RENTAL INCOME REQUIREMENTS"
+        "heading": "SHORT TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
       },
       {
         "text": "For leases that have been converted to month-to-month, provide 2 months bank statements to support rental income.",
         "condition": "lease_status=month-to-month",
-        "heading": "RENTAL INCOME REQUIREMENTS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "When Tax Returns are used for qualifying, rental income should be calculated using the FNMA Cash Flow Analysis Method.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "RENTAL INCOME – TAX RETURNS PROVIDED"
       },
       {
         "text": "When income is being qualified using two years, an average of income should be used unless the rental income is declining, in which case the most recent year's income should be used for qualifying.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Start with Gross Rents and Royalties received.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Less total expenses.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Plus Depreciation.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Plus Insurance.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Plus Mortgage Interest.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Plus Taxes.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Cash Flow Analysis of Schedule E: Plus HOA fees (if included on Schedule E).",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Subtotal divided by 12 or 24 months depending on the doc type.",
         "condition": "doc_type=tax_returns_provided",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Primary Residence: This figure would be used as net rental income/loss and the full PITIA will be counted as a debt.",
         "condition": "doc_type=tax_returns_provided AND occupancy=primary_residence",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Rental Property: This figure less the proposed/existing monthly payment will be used to determine net rental income/loss.",
         "condition": "doc_type=tax_returns_provided AND occupancy=rental_property",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Evidence of borrower's ownership of the property.",
         "condition": "doc_type=no_tax_returns",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Lease agreement.",
         "condition": "doc_type=no_tax_returns AND (loan_purpose=refinance OR property_type=other_REO)",
-        "heading": "RENTAL INCOME REQUIREMENTS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Two months bank statements demonstrating receipt of rental income.",
         "condition": "doc_type=no_tax_returns AND (loan_purpose=refinance OR property_type=other_REO)",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Evidence the rental amount is at market rate, which can be documented via a 1007 or through an online source.",
         "condition": "doc_type=no_tax_returns AND (loan_purpose=refinance OR property_type=other_REO)",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "75% of the rental amount on the lease is used for qualifying.",
         "condition": "doc_type=no_tax_returns AND (loan_purpose=refinance OR property_type=other_REO)",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Primary Residence: This figure would be used as net rental income/loss and the full PITIA will be counted as a debt.",
         "condition": "doc_type=no_tax_returns AND (loan_purpose=refinance OR property_type=other_REO) AND occupancy=primary_residence",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Rental Property: This figure less the proposed/existing monthly payment will be used to determine net rental income/loss.",
         "condition": "doc_type=no_tax_returns AND (loan_purpose=refinance OR property_type=other_REO) AND occupancy=rental_property",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "75% of the appraiser's opinion of market rent on FNMA Form 1007 or Form 1025, as applicable.",
         "condition": "doc_type=no_tax_returns AND loan_purpose=purchase",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Primary Residence: This figure would be used as net rental income/loss and the full PITIA will be counted as a debt.",
         "condition": "doc_type=no_tax_returns AND loan_purpose=purchase AND occupancy=primary_residence",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Rental Property: This figure less the proposed/existing monthly payment will be used to determine net rental income/loss.",
         "condition": "doc_type=no_tax_returns AND loan_purpose=purchase AND occupancy=rental_property",
-        "heading": "RENTAL INCOME ON THE TAX RETURNS"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "75% of the rental amount on the lease if used for qualifying.",
         "condition": "doc_type=no_tax_returns AND property_type=departing_residence",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Evidence the rental amount is at market rate, which can be documented through an online source or a 1007.",
         "condition": "doc_type=no_tax_returns AND property_type=departing_residence",
-        "heading": "RENTAL INCOME NOT ON TAX RETURNS"
+        "heading": "RENTAL INCOME – NO TAX RETURNS"
       },
       {
         "text": "Available on purchase and refinance transactions.",
         "condition": "rental_type=short_term AND program=non_DSCR",
-        "heading": "SHORT TERM RENTAL (NON DSCR)"
+        "heading": "NO RATIO RENTAL INCOME REQUIREMENTS"
       },
       {
         "text": "Short Term Rentals are properties leased on either a nightly, weekly, monthly, or seasonal basis.",
@@ -1081,17 +1078,17 @@
       {
         "text": "All STRs require evidence from third party vendor (such as Property Guard, Vrolio or equivalent), validating that the governing municipality where the subject STR is located allows properties to be rented as STRs.",
         "condition": "rental_type=short_term AND program=non_DSCR",
-        "heading": "SHORT TERM RENTAL (NON DSCR)"
+        "heading": "SHORT TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
       },
       {
         "text": "Option 1: Lesser of 1007/1025 completed using either long-term or short-term market rents.",
         "condition": "rental_type=short_term AND program=non_DSCR",
-        "heading": "SHORT TERM RENTAL (NON DSCR)"
+        "heading": "LONG TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
       },
       {
         "text": "When the 1007/1025 is prepared with the use of short-term rentals, the appraiser is required to address the seasonality of the subject property Short Term Rental market in computing the market rent.",
         "condition": "rental_type=short_term AND program=non_DSCR AND income_option=1",
-        "heading": "SHORT TERM RENTAL (NON DSCR)"
+        "heading": "SHORT TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
       },
       {
         "text": "If the appraiser fails to appropriately address for seasonality, gross rents should be reduced by a 50% vacancy.",
@@ -1151,7 +1148,7 @@
       {
         "text": "Short Term Rentals are defined as properties leased on a nightly, weekly, monthly, or seasonal basis.",
         "condition": "rental_type=short_term AND (program=DSCR_supreme OR program=investor_DSCR)",
-        "heading": "SHORT TERM RENTALS – DSCR SUPREME AND INVESTOR DSCR"
+        "heading": "SHORT TERM RENTAL (NON DSCR)"
       },
       {
         "text": "Min DSCR >= 1.15.",
@@ -1219,47 +1216,47 @@
       {
         "text": "Statements must be consecutive and reflect the most recent months available.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "The most recent bank statement used for the Bank Statement Analysis must be within 90 days of the Note Date.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Bank statements provided through a Fintech company working on behalf of the bank can be used provided the bank statement reflects the actual bank information, otherwise an internet search is required to confirm the relationship.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Asset Statements received via a third-party asset verification vendor must conform to the information that would be provided on bank statements.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Asset Statements received via a third-party asset verification vendor must be from a provider that is an authorized FNMA DU Validation vendor per the list at https://singlefamily.fanniemae.com/applications-technology/desktop-underwriter-validation-service/du-validation-service-verification-report-vendors.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Statements must support stable and predictable deposits.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Statements should show a trend of ending balances that are stable or increasing over time.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Excessive declining income or negative ending balances may preclude the borrower from bank statement eligibility at underwriter's discretion.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Any supporting documentation, such as a P&L statement used in conjunction with the bank statements, must align with the dates of the bank statements used for qualifying.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "If personal bank statements provided reflect payments being made on obligations not listed on the credit report, See Undisclosed Debts for additional guidance.",
@@ -1272,32 +1269,32 @@
       {
         "text": "ATM deposits may be included if a consistent pattern of deposits is present.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Deposits received directly from family members are considered non-business income and will be excluded.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Deposits received from businesses owned by family members will be considered on a case by case basis.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Decreasing or negative ending balances must be explained.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Any deposit deemed non-business income will be excluded from the income analysis.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Net transfers between accounts must be excluded when multiple accounts are used for qualifying.",
         "condition": null,
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Borrowers must be self-employed for at least 2 years.",
@@ -1357,32 +1354,32 @@
       {
         "text": "Large deposits greater than 50% of the average gross deposits over a 12 or 24 month period must be sourced or excluded.",
         "condition": "statement_type=personal_or_comingled",
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Transfers from other accounts on personal/comingled account statements must be documented or excluded.",
         "condition": "statement_type=personal_or_comingled",
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Wire transfer deposits on personal account/co-mingled statements must be sourced as business income or excluded.",
         "condition": "statement_type=personal_or_comingled",
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Only large deposits greater than 50% of the average gross deposits over a 12 or 24 month period which appear unusual, inconsistent, or non-business related must be sourced or excluded.",
         "condition": "statement_type=business",
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Transfers from other accounts on business account statements must be documented or excluded only if above the large deposit threshold, or if the deposits appear not to be business income (i.e., proceeds from a loan, online transfers from other accounts owned by the borrower, refunded expenses, tax refunds, another source of documentable income, etc.).",
         "condition": "statement_type=business",
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Wire transfer deposits on business account statements must be sourced only if above the large deposit threshold, or if the deposits appear not to be business income (i.e., proceeds from a loan, refunded expenses, tax refunds, another source of documentable income, etc.).",
         "condition": "statement_type=business",
-        "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
+        "heading": "BANK STATEMENT ANALYSIS"
       },
       {
         "text": "Borrower must be self-employed for a minimum of 18 months and must have a minimum of three (3) years prior experience in the same line of business.",
@@ -1472,19 +1469,19 @@
   "verification of mortgage": {
     "source_headings": [
       "HOUSING HISTORY",
-      "HOUSING HISTORY VERIFICATION (NON – DSCR)",
-      "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+      "MORTGAGE HISTORY VERIFICATION (NON – DSCR)",
+      "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
     ],
     "items": [
       {
         "text": "Mortgage and rental payments not reflected on the credit report must be documented via an institutional Verification of Rent or Verification of Mortgage (VOR/VOM).",
         "condition": "program=non-DSCR",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "All mortgages and rental payments should be current at time of closing.",
         "condition": "program=non-DSCR",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "If the credit report or VOR/VOM reflects a past-due status, updated documentation is required to verify the account is current.",
@@ -1492,122 +1489,122 @@
         "cross_references": [
           "credit report"
         ],
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "All months in which the borrower has rented and/or had a housing history must be documented.",
         "condition": "program=non-DSCR",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Mortgage and rental payments on the subject and Primary Residence not reflected on the original credit report must be documented via an institutional third-party Verification of Rent or Verification of Mortgage (VOR/VOM).",
         "condition": "program=DSCR",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "The payment history for the primary residence and subject property must be current as of the funding date of the new transaction.",
         "condition": "program=DSCR",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "If the borrower is making payments to an individual or interested party, a VOM/VOR along with the consecutive most recent 6 months of canceled checks, bank statements, or Venmo/Paypal documentation is required.",
         "condition": "program=non-DSCR AND payment_to=individual_or_interested_party",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "If the borrower is making payments to an individual or interested party, a copy of the note/lease along with the consecutive most recent 12 months of canceled checks, bank statements, or Venmo/Paypal documentation is required.",
         "condition": "program=non-DSCR AND payment_to=individual_or_interested_party",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "If the borrower is making payments to an individual or interested party, a VOM/VOR along with the consecutive most recent 6 months of canceled checks, bank statements, or Venmo/Paypal documentation is required.",
         "condition": "program=DSCR AND payment_to=individual_or_interested_party",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "If the borrower is making payments to an individual or interested party, a copy of the note/lease along with the consecutive most recent 12 months of canceled checks, bank statements, or Venmo/Paypal documentation is required.",
         "condition": "program=DSCR AND payment_to=individual_or_interested_party",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "When qualifying under Select Express (DU), NQMF requires documentation to support a 12 month housing history even when DU waives the rental history requirement.",
         "condition": "program=non-DSCR AND qualifying_under=Select_Express_DU",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "When qualifying under Select Express (DU) and DU waives the rental history requirement, it is permissible to allow the waiver of cancelled checks for private party VORs when eligible per DU.",
         "condition": "program=non-DSCR AND qualifying_under=Select_Express_DU AND VOR_type=private_party",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Properties held in the name of an LLC in which the borrower is personally obligated on the note must have the mortgage history documented.",
         "condition": "program=non-DSCR AND property_held_in=LLC_with_personal_obligation",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Borrowers who do not have a complete 12-month housing history must have 10% minimum borrower contribution.",
         "condition": "program=non-DSCR AND housing_history_months<12",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Borrowers who do not have a complete 12-month housing history are subject to maximum LTV of 80%.",
         "condition": "program=non-DSCR AND housing_history_months<12",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "VOR/VOM (when applicable) must demonstrate a paid as agreed history for borrowers who do not have a complete 12-month housing history, unless otherwise noted in these Guidelines.",
         "condition": "program=non-DSCR AND housing_history_months<12",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (DSCR ONLY)"
       },
       {
         "text": "Private party verifications must follow the requirements in the housing history verification section for borrowers who do not have a complete 12-month housing history.",
         "condition": "program=non-DSCR AND housing_history_months<12",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Borrowers living rent free must provide a rent free letter from the property owner.",
         "condition": "program=non-DSCR AND living_rent_free=true",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Rent free is not eligible with the Second Lien Program.",
         "condition": "program=non-DSCR AND loan_type=Second_Lien",
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "The combined housing payment history may not exceed 1x30 in the past 12 months and must be current at closing when the DSCR is .75 or greater.",
         "condition": "program=DSCR AND DSCR>=0.75",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "No Ratio loans require a 0x30x12 combined housing history.",
         "condition": "program=DSCR AND loan_type=No_Ratio",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Borrowers who own a Primary Residence must provide proof of ownership or evidence they are living in a property owned or rented by their spouse/domestic partner.",
         "condition": "program=DSCR AND owns_primary_residence=true",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Borrowers who rent a Primary Residence must provide evidence of an active lease in place.",
         "condition": "program=DSCR AND rents_primary_residence=true",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "For rent-free circumstances on 1-4 Unit Properties in which the borrower is not residing with their spouse/domestic partner on refinance transactions, the borrower must have an established address supported by a rent-free letter from the property owner and there must be no suggestion of occupancy in the subject property.",
         "condition": "program=DSCR AND living_rent_free=true AND property_units=1-4 AND not_residing_with_spouse_domestic_partner=true AND loan_purpose=refinance",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "For rent-free circumstances on 1-4 Unit Properties in which the borrower is not residing with their spouse/domestic partner on purchase transactions, the subject property must be in a different geographic area from the residence.",
         "condition": "program=DSCR AND living_rent_free=true AND property_units=1-4 AND not_residing_with_spouse_domestic_partner=true AND loan_purpose=purchase",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "For rent-free circumstances on 1-4 Unit Properties in which the borrower is not residing with their spouse/domestic partner on purchase transactions, the borrower must be an experienced investor with existing REOs.",
         "condition": "program=DSCR AND living_rent_free=true AND property_units=1-4 AND not_residing_with_spouse_domestic_partner=true AND loan_purpose=purchase",
-        "heading": "HOUSING HISTORY VERIFICATION (DSCR ONLY)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Must reconcile with the payoff statement to ensure consistency in loan balance and account information",
@@ -1615,7 +1612,7 @@
         "cross_references": [
           "payoff statement"
         ],
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       }
     ]
   },
@@ -1640,27 +1637,27 @@
       {
         "text": "W-2s must provide the borrower's full name",
         "condition": "program=Full Documentation (non-ITIN, non-Foreign National)",
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – ITIN)"
       },
       {
         "text": "W-2s must provide the borrower's address",
         "condition": "program=Full Documentation (non-ITIN, non-Foreign National)",
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – ITIN)"
       },
       {
         "text": "W-2s must provide the employer name",
         "condition": "program=Full Documentation (non-ITIN, non-Foreign National)",
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "W-2s must provide year-to-date earnings",
         "condition": "program=Full Documentation (non-ITIN, non-Foreign National)",
-        "heading": "FULL DOCUMENTATION"
+        "heading": "HOURLY WAGES"
       },
       {
         "text": "W-2s must provide rate of pay",
         "condition": "program=Full Documentation (non-ITIN, non-Foreign National)",
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "1 or 2 years Tax Transcripts must be provided",
@@ -1715,32 +1712,32 @@
       {
         "text": "Pay stubs should be typed or computer generated",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "Pay stubs must provide the borrower's full name",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "Pay stubs must provide the borrower's address",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "Pay stubs must provide the employer name",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "Pay stubs must provide year-to-date earnings",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "Pay stubs must provide rate of pay",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "If pay stubs reflect garnishments (child support, IRS, etc.), additional information will be required to determine if a monthly payment should be included in the debt-to-income ratio calculation",
@@ -1750,7 +1747,7 @@
       {
         "text": "If pay stubs reflect any loan deductions, additional information will be required to determine if a monthly payment should be included in the debt-to-income ratio calculation",
         "condition": null,
-        "heading": "FULL DOCUMENTATION"
+        "heading": "WAGE EARNERS (FULL DOC – FOREIGN NATIONALS)"
       },
       {
         "text": "Paystubs must cover the most recent 30 days",
@@ -1891,98 +1888,98 @@
       {
         "text": "WVOE must be FNMA 1005 completed with the past 2 years of income/employment.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "WVOE form must be completed by Human Resources, Payroll or an Officer of the Company.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Verification of delivery and receipt of the FNMA Form 1005 must comprise physical mail, Fed-Ex, facsimile, or email communication.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Physical mail, Fed-Ex, and facsimile must come directly from the employer's address.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Email communication must properly identify the Company representative.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Two most recent months of bank statements reflecting deposits from the employment verified via the WVOE in both statements must be provided.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "The deposits must support at least 65% of the gross wages reflected on the WVOE.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "One-year history with the same employer required.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Minimum two years in the same line of work required.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Minimum credit score of 680.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "0x30x12 housing history is required.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Borrowers without a housing history must qualify under a different documentation type.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Maximum loan amount of $1,500,000.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Family members or related individuals may not employ borrowers.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "W2s, Tax Returns, Paystubs, 4506-C are not required.",
         "condition": "documentation_type=ALT_DOC",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Primary Residence maximum 80% LTV.",
         "condition": "documentation_type=ALT_DOC AND occupancy=primary_residence",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Second Homes maximum 75% LTV.",
         "condition": "documentation_type=ALT_DOC AND occupancy=second_home",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       },
       {
         "text": "Investment Property maximum 75% LTV.",
         "condition": "documentation_type=ALT_DOC AND occupancy=investment_property",
-        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE) (ALT DOC)"
+        "heading": "WRITTEN VERIFICATION OF EMPLOYMENT (WVOE)"
       }
     ]
   },
   "profit and loss": {
     "source_headings": [
-      "P&L PLUS 2 MONTHS BANK STATEMENTS (ALT DOC)",
+      "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)",
       "P&L ONLY (ALT DOC)",
       "SELF-EMPLOYMENT INCOME (S/E FULL DOC)",
       "QUALIFYING INCOME (S/E FULL DOC – NON-FOREIGN NATIONAL)",
@@ -1997,7 +1994,7 @@
       {
         "text": "If the state does not require a PTIN Number, it must be from a verifiable 3rd party tax preparer (verified by a business through the internet or state website)",
         "condition": null,
-        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS (ALT DOC)"
+        "heading": "P&L ONLY (ALT DOC)"
       },
       {
         "text": "CPA license verification must be completed through an online search such as https://cpaverify.org/",
@@ -2007,12 +2004,12 @@
       {
         "text": "If unable to verify CPA license online, sufficient documentation must be provided to validate the license",
         "condition": null,
-        "heading": "STABILITY AND CONTINUANCE OF SELF-EMPLOYMENT (S/E FULL DOC)"
+        "heading": "P&L ONLY (ALT DOC)"
       },
       {
         "text": "P&L must be 12 or 24 months in duration",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "P&L must be prepared by CPA, EA, or PTIN licensed tax preparer",
@@ -2022,12 +2019,12 @@
       {
         "text": "Minimum of 2 months business or comingled bank statements are required to support income",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "P&L must be dated within 90 days of the application date",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "CPA/EA/PTIN licensed tax preparer must attest to the fact they have prepared the borrower's most recent Tax Returns",
@@ -2037,7 +2034,7 @@
       {
         "text": "Qualifying income is the monthly net income from the P&L divided by the number of months covered by the P&L",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "The monthly gross revenue from the P&L must be supported by the bank statements provided",
@@ -2045,7 +2042,7 @@
         "cross_references": [
           "bank statement"
         ],
-        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "The total monthly average deposits from the bank statements, minus any disallowed deposits, must be no more than 20% less than the monthly gross revenue on the P&L",
@@ -2053,27 +2050,27 @@
         "cross_references": [
           "bank statement"
         ],
-        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "Depreciation, depletion and amortization/casualty losses listed on the P&L may be added back to the applicant's income",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "When evaluating the P&L, the expenses are expected to be at least 20% of gross revenue",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "In the event less than 20% is reflected in expenses, the net income will be adjusted to reflect a 20% expense level when qualifying",
         "condition": "program=P&L Plus 2 Months Bank Statements (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "P&L must be 12 or 24 months in duration",
         "condition": "program=P&L Only (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "P&L must be prepared and signed by CPA/EA or PTIN licensed tax preparer",
@@ -2083,7 +2080,7 @@
       {
         "text": "P&L must be dated within 90 days of the application date",
         "condition": "program=P&L Only (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "CPA/EA/PTIN licensed tax preparer must attest to the fact they have prepared the borrower's most recent tax returns",
@@ -2093,22 +2090,22 @@
       {
         "text": "Qualifying income is the monthly net income from the P&L divided by the number of months covered by the P&L",
         "condition": "program=P&L Only (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "Depreciation, depletion and amortization/casualty losses listed on the P&L may be added back to the applicant's income",
         "condition": "program=P&L Only (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "When evaluating the P&L, the expenses are expected to be at least 20% of gross revenue",
         "condition": "program=P&L Only (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "In the event less than 20% is reflected in expenses, the net income will be adjusted to reflect a 20% expense level when qualifying",
         "condition": "program=P&L Only (Alt Doc)",
-        "heading": "P&L ONLY (ALT DOC)"
+        "heading": "P&L PLUS 2 MONTHS BANK STATEMENTS  (ALT DOC)"
       },
       {
         "text": "For Wholesale loans, a verbal verification is required prior to closing",
@@ -2608,26 +2605,26 @@
       {
         "text": "For Foreign National using Asset Utilization, borrower must have the lesser of 1.5 times the loan balance OR $1,000,000 net of down payment, closing costs and reserves.",
         "condition": "borrower_type=foreign_national AND income_type=asset_utilization",
-        "heading": "ASSETS"
+        "heading": "ASSET DOCUMENTATION"
       }
     ]
   },
   "asset depletion worksheet": {
     "source_headings": [
       "ASSET UTILIZATION (ALT DOC)",
-      "QUALIFIED ASSETS",
+      "QUALIFIED  ASSETS",
       "NET QUALIFIED ASSET CALCULATION"
     ],
     "items": [
       {
         "text": "Qualified assets can be comprised of publicly traded stocks, bonds, mutual funds, the vested amount of retirement accounts, bank or investment accounts, and crypto-currency",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Three months' seasoning of all assets is required (three most recent and consecutive statements)",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "All individuals listed on the asset account must be on the note and mortgage",
@@ -2637,32 +2634,32 @@
           "promissory note",
           "deed of trust"
         ],
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Assets held in the name of a business are not eligible to be used for the asset utilization calculation",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Asset statements utilized for asset utilization cannot be used to document any other income source",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Assets held in a revocable trust are eligible only if the borrower is the trustee; assets held in an irrevocable trust are eligible only if the borrower is the beneficiary with immediate access to the trust assets",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Qualified asset calculation: 100% of checking/savings/money market, 80% of publicly traded stocks & bonds, 70% of vested retirement accounts for borrowers 59½ or older (60% if under 59½), 100% of the pre-maturity surrender value of CDs (minus early-withdrawal penalty), and 60% of crypto funds based on current Coinbase valuation",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Ineligible asset sources: business assets, unseasoned foreign assets, 529 college savings plans, proceeds from sale of real estate not seasoned 3 months, privately traded/restricted/non-vested stock, and assets that produce income already included in the income calculation",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Net qualified assets = qualified assets less funds used for down payment, closing costs, and prepaids (when used as the sole source of income) or less funds used for down payment, closing costs, prepaids AND reserves (when used as supplemental income)",
@@ -2949,7 +2946,7 @@
     "source_headings": [
       "ASSETS",
       "ASSET DOCUMENTATION",
-      "QUALIFIED ASSETS"
+      "QUALIFIED  ASSETS"
     ],
     "items": [
       {
@@ -2970,7 +2967,7 @@
       {
         "text": "Must be the most recent statement, dated within 90 days of the note date",
         "condition": null,
-        "heading": "ASSET DOCUMENTATION"
+        "heading": "ASSETS"
       },
       {
         "text": "All pages of the statement are required; summaries will not be accepted",
@@ -2980,12 +2977,12 @@
       {
         "text": "If assets are being used for asset utilization/depletion, three months' seasoning (three most recent consecutive statements) is required",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       },
       {
         "text": "Assets held in the name of a business are not eligible for asset utilization calculations",
         "condition": null,
-        "heading": "QUALIFIED ASSETS"
+        "heading": "QUALIFIED  ASSETS"
       }
     ]
   },
@@ -3153,53 +3150,53 @@
   "verification of rent": {
     "source_headings": [
       "HOUSING HISTORY",
-      "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+      "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
     ],
     "items": [
       {
         "text": "Must be an institutional Verification of Rent (VOR) from the landlord or property management company, unless the borrower pays an individual/interested party",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Must cover a combined total of the most recent 12 months of rental payment history",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Rolling delinquent payments are not considered a single event — each occurrence of a contractual delinquency is considered individually for loan eligibility",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "If the borrower pays an individual/interested party, one of the following is required: a VOR plus the most recent 6 consecutive months of canceled checks/bank statements/Venmo-PayPal documentation, OR a copy of the note/lease plus the most recent 12 consecutive months of canceled checks/bank statements/Venmo-PayPal documentation",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Must demonstrate a paid-as-agreed history, unless a past-due status requires updated documentation to verify the account is now current",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Properties held in the name of an LLC in which the borrower is personally obligated on the note must have the rental payment history documented",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       },
       {
         "text": "Borrowers living rent-free must provide a rent-free letter from the property owner instead of a VOR",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Must identify the borrower and the rental property address",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "HOUSING HISTORY"
       },
       {
         "text": "Where DU waives the rental-history requirement, NQMF still requires documentation to support a 12-month housing history, though cancelled checks may be waived for eligible private-party VORs per DU",
         "condition": null,
-        "heading": "HOUSING HISTORY VERIFICATION (NON – DSCR)"
+        "heading": "MORTGAGE HISTORY VERIFICATION (NON – DSCR)"
       }
     ]
   },
@@ -3471,7 +3468,7 @@
       {
         "text": "Borrowers may provide either 12 or 24 consecutive months of personal bank statements",
         "condition": "documentation_type=bank_statement",
-        "heading": "PERSONAL BANK STATEMENTS (ALT DOC)"
+        "heading": "BUSINESS BANK STATEMENTS (ALT DOC)"
       },
       {
         "text": "12 or 24 months complete personal bank statements must be from the same account",
