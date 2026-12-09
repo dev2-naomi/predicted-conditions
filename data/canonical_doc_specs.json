@@ -3343,14 +3343,12 @@
     ]
   },
   "anti steering disclosure": {
-    "source_headings": [
-      "(none - incidental mentions only, gathered manually)"
-    ],
+    "source_headings": [],
     "items": [
       {
         "text": "Anti-Steering Disclosure form can be found under Documents via the NQM Funding, LLC (NQMF) Client Portal",
         "condition": null,
-        "heading": "(none - incidental mentions only, gathered manually)"
+        "heading": null
       }
     ]
   },
@@ -3535,12 +3533,10 @@
       {
         "condition": null,
         "text": "Business Narrative form can be found under Documents via the NQM Funding, LLC (NQMF) Client Portal",
-        "heading": "(none - incidental mention only, in the FORMS AND TOOLS list)"
+        "heading": null
       }
     ],
-    "source_headings": [
-      "(none - incidental mention only, in the FORMS AND TOOLS list)"
-    ]
+    "source_headings": []
   },
   "proof self employment": {
     "items": [
