@@ -163,6 +163,10 @@ def style_document_requests(
             - document_type: str matching an existing document_request
             - display: dict with document_heading, documentation_requirements,
               reason_for_requirement, review_notes, satisfied_requirements
+              (document_ids is stamped in automatically after merging, and
+              a presence_requirement sentence is auto-prepended as the first
+              entry of documentation_requirements -- don't bother generating
+              either of those yourself)
     """
     s = state or {}
     final_output: dict = dict(s.get("final_output") or {})
@@ -236,22 +240,32 @@ def style_document_requests(
 
         if sat_specs or raw_specs:
             # Satisfied requirements — carry the actual satisfaction reason
-            # (e.g. the name/DOB cross-check against the 1003).
+            # (e.g. the name/DOB cross-check against the 1003), plus the
+            # per-requirement guideline citation when one is known (see
+            # tools.merger_tools.attach_per_spec_guideline_references —
+            # added 9 Dec 2026 so the frontend sees exactly which
+            # guidelines.md heading/masterlist condition backs THIS one
+            # requirement, not a blanket list of every heading the whole
+            # document could ever cite).
             styled_sats = []
             for item in sat_specs:
                 if isinstance(item, dict):
                     text = item.get("specification", "")
                     reason = (item.get("reason") or "").strip()
+                    ref = (item.get("guideline_reference") or "").strip()
                 else:
                     text = str(item)
-                    reason = ""
+                    reason, ref = "", ""
                 if not text:
                     continue
                 base = _aus_restyle_spec(text).rstrip(".")
                 if reason:
-                    styled_sats.append(f"{base} — {reason}")
+                    styled = f"{base} — {reason}"
                 else:
-                    styled_sats.append(f"{base} — confirmed by submitted document.")
+                    styled = f"{base} — confirmed by submitted document."
+                if ref:
+                    styled += f" (Source: {ref})"
+                styled_sats.append(styled)
             display["satisfied_requirements"] = styled_sats
 
             # Documentation requirements — only the still-unsatisfied specs.
@@ -262,11 +276,32 @@ def style_document_requests(
                         spec.get("text") or spec.get("specification")
                         or spec.get("description") or ""
                     )
+                    ref = (spec.get("guideline_reference") or "").strip()
                 else:
-                    text = str(spec)
+                    text, ref = str(spec), ""
                 if text:
-                    styled_reqs.append(_aus_restyle_spec(text))
+                    styled = _aus_restyle_spec(text)
+                    if ref:
+                        styled = styled.rstrip(".") + f" (Source: {ref})."
+                    styled_reqs.append(styled)
             display["documentation_requirements"] = styled_reqs
+
+        # --- Surface when this document is actually required (e.g. "only
+        # for wholesale/TPO transactions") as the FIRST entry of
+        # documentation_requirements -- see tools.doc_rules.
+        # presence_requirement(). Folded directly into this array (rather
+        # than a separate display["presence_requirement"] key) per request
+        # since the frontend only renders documentation_requirements (added
+        # 9 Dec 2026). ---
+        presence = (dr.get("presence_requirement") or "").strip()
+        if presence:
+            doc_reqs = display.get("documentation_requirements")
+            if not isinstance(doc_reqs, list):
+                doc_reqs = []
+            if not doc_reqs or doc_reqs[0] != presence:
+                display["documentation_requirements"] = [presence] + [
+                    r for r in doc_reqs if r != presence
+                ]
 
     final_output["document_requests"] = doc_requests
     styled_total = sum(1 for dr in doc_requests if dr.get("display") and dr["display"].get("document_heading"))

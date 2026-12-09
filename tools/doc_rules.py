@@ -35,6 +35,28 @@ def derive_flags(ss: dict) -> dict:
     purpose = str(ss.get("purpose") or "").strip().lower()
     program = str(ss.get("program") or "").strip().lower()
     dscr_label = str(ss.get("dscr_label") or "").strip().lower()
+    # dscr_label (scenario_tools.py's meta.get("dscr")) is an LLM-populated
+    # field that can come back empty even on a real DSCR loan (live local
+    # run, round-5 UAT follow-up investigation, 2 Dec 2026, aubrey fixture:
+    # program="Flex Select" + dscr_label="" both missed a loan whose own
+    # income_profile unambiguously said DSCR) -- income_profile is sourced
+    # from the eligibility engine's own income resolution (same field
+    # derive_income_docs() already treats as authoritative, see its
+    # income_doc_label fallback above), so check it too rather than relying
+    # on program/dscr_label alone.
+    income_profile = ss.get("income_profile") or {}
+    income_doc_label = str(income_profile.get("income_doc_label") or "").strip().lower()
+    income_types = income_profile.get("income_types") or []
+    if not isinstance(income_types, list):
+        income_types = [income_types]
+    # Exact (not substring) match against income_types -- mirrors
+    # scenario_tools.py's own is_dscr check for the DTI-replacement logic
+    # (`any(t in ("DSCR", "dscr") for t in income_types)`), which avoids a
+    # "Non-DSCR"-style false positive. income_doc_label's confirmed real
+    # values ("DSCR No Ratio", "DSCR < 1%", "DSCR 1-1.14%", "DSCR > 1.15%",
+    # per that same module's comment) all start with "DSCR" with no
+    # "non-"-prefixed variant, so substring containment is safe there.
+    income_types_dscr = any(str(t).strip().lower() == "dscr" for t in income_types)
     prop = ss.get("property") or {}
     prop_type = str(prop.get("property_type") or "").strip().lower()
     reo = ss.get("reo_summary") or {}
@@ -84,7 +106,10 @@ def derive_flags(ss: dict) -> dict:
         "noo", "investment", "non-owner occupied", "non owner occupied",
         "investor", "investment property",
     )
-    is_dscr = "dscr" in program or "dscr" in dscr_label
+    is_dscr = (
+        "dscr" in program or "dscr" in dscr_label
+        or "dscr" in income_doc_label or income_types_dscr
+    )
 
     # Bank-statement qualification: only true when EVERY income entry is a
     # bank-statement type (protects multi-borrower loans with a full-doc or
@@ -150,6 +175,19 @@ def derive_flags(ss: dict) -> dict:
     citizenship_raw = str(app.get("citizenship") or app.get("Citizenship") or "").strip().lower()
     is_itin = "itin" in citizenship_raw or any("itin" in lbl for lbl in income_labels)
     is_foreign_national = "foreign" in citizenship_raw and "non-foreign" not in citizenship_raw
+    # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card" missed --
+    # real, confirmed eligibility-engine field value (application_data.
+    # Citizenship, confirmed "US Citizen" on 4 local fixtures via
+    # tools/shared/xml_parser.py's _CITIZENSHIP_MAP, which also confirms
+    # the real MISMO-sourced friendly string is "Permanent Resident" for
+    # PermanentResidentAlien). Guideline-grounded (data/guidelines.md's
+    # "PERMANENT RESIDENT ALIENS" section). "non-permanent resident"
+    # contains "permanent resident" as a substring, so it must be excluded
+    # explicitly, same pattern as is_foreign_national/non-foreign above.
+    is_permanent_resident = (
+        "permanent resident" in citizenship_raw
+        and "non-permanent resident" not in citizenship_raw
+    )
 
     # LLC/entity-vesting flag — drives canonical_doc_specs.json's
     # "entity_type=LLC" conditions on the "operating or partnership
@@ -190,6 +228,19 @@ def derive_flags(ss: dict) -> dict:
     is_retail = channel_raw == "retail"
     is_correspondent = "correspondent" in channel_raw
 
+    # Round-4 UAT (30 Nov 2026) dig-more items 5 and 9. property_state is
+    # already a real, confirmed field (tools/shared/xml_parser.py's
+    # "property_state" -> scenario_tools.py's summary["property"]["state"]
+    # -- confirmed real values across all local fixtures: CA, TN, NJ, NY,
+    # VA, IL). is_new_construction is new this round -- see
+    # xml_parser.py's xml_to_loan_profile for what's confirmed/unconfirmed
+    # about it (field names/values are real; no local fixture is actually
+    # new construction, so the heuristic itself is unverified against a
+    # true positive).
+    prop = ss.get("property") or {}
+    property_state = str(prop.get("state") or "").strip().upper() or None
+    is_new_construction = bool(prop.get("is_new_construction") is True)
+
     # "any" (not "all") variant of the full_doc bucket check — needed so W2/
     # Paystub/VOE guideline canonicalization still applies on a mixed-income
     # multi-borrower loan (e.g. one wage-earning co-borrower + one
@@ -226,16 +277,20 @@ def derive_flags(ss: dict) -> dict:
         "is_self_employed_borrower": is_self_employed_borrower,
         "is_itin": is_itin,
         "is_foreign_national": is_foreign_national,
+        "is_permanent_resident": is_permanent_resident,
         "is_llc": is_llc,
         "has_reo": total_props > 0,
         "has_large_deposits": bool(assets.get("has_large_deposit_flags")),
         "has_gift": bool(assets.get("has_gift_indicators")),
+        "current_residence_basis": _current_residence_basis(ss),
         "has_loan_application": _has_loan_application(ss),
         "has_asset_statement": _has_asset_statement(ss),
         "flood_insurance_required": flood_insurance_required,
         "is_wholesale": is_wholesale,
         "is_retail": is_retail,
         "is_correspondent": is_correspondent,
+        "property_state": property_state,
+        "is_new_construction": is_new_construction,
         # Ticket 4278: "W-2 or 1099 tax transcripts: when wage income is
         # used to qualify" / "DSCR loan, no wage income -> no tax
         # transcripts". Reuses the same income_doc_type bucket the rest of
@@ -489,6 +544,29 @@ def _has_rent_free_letter(ss: dict) -> bool:
         if any(tok in name or tok in dtype for tok in _RENT_FREE_LETTER_TOKENS):
             return True
     return False
+
+
+# Round-4 UAT (30 Nov 2026): "Housing history (rent-free letter, VOR, rent
+# receipt, mortgage history)" was missed on loans 1 and 4 -- guideline-
+# grounded (data/guidelines.md's "HOUSING HISTORY" section: "All programs
+# require verification of the borrower's housing history"), this is a
+# UNIVERSAL requirement, not something gated on investment/NOO occupancy
+# the way the existing is_noo-only Verification of Rent block is. Confirmed
+# against real loan XML data (BorrowerResidencyBasisType is present on all
+# 4 local fixtures with residence data: "Own"/"Rent"/"LivingRentFree") --
+# not a guess at field names, an actual confirmed MISMO enum.
+def _current_residence_basis(ss: dict) -> str | None:
+    """Lowercased BorrowerResidencyBasisType ("own"/"rent"/"livingrentfree")
+    of the CURRENT residence (BorrowerResidencyType == "Current"), or None
+    when no residence data is present at all. See module comment above and
+    tools/shared/xml_parser.py's _extract_residences()."""
+    for res in ss.get("residences") or []:
+        if not isinstance(res, dict):
+            continue
+        if str(res.get("type") or "").strip().lower() == "current":
+            basis = res.get("basis")
+            return str(basis).strip().lower() if basis else None
+    return None
 
 
 def _appraisal_ordered_for_different_lender(ss: dict) -> bool:
@@ -1030,6 +1108,7 @@ def _doc(
     specifications: list[str],
     reasons_needed: list[str],
     category_ids: list | None = None,
+    guideline_reference: str = "",
 ) -> dict:
     out = {
         "document_type": document_type,
@@ -1047,6 +1126,19 @@ def _doc(
         # (generate_final_output) with any category ids derived from the
         # manifest documents that ended up satisfying this request.
         out["category_ids"] = [str(c) for c in category_ids if c is not None]
+    if guideline_reference:
+        # Explicit citation for floor-injected document types that aren't
+        # covered by data/canonical_doc_specs.json (apply_guideline_
+        # canonicalization() fills guideline_reference automatically for
+        # the 35 covered types -- this is the manual equivalent for
+        # mandatory_docs()/conditional_docs() entries whose grounding was
+        # confirmed directly against data/conditions_masterlist.json (an
+        # "MC-xxxx" id) or a specific data/guidelines.md section during
+        # this round's "dig more" follow-up, rather than guessed. Only set
+        # where a source was actually confirmed -- left "" (the
+        # _CANONICAL_FIELDS default) for every other floor entry so an
+        # absent citation never implies a false one.
+        out["guideline_reference"] = guideline_reference
     return out
 
 
@@ -1215,13 +1307,88 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Signed by all borrowers", "Identifies the subject property address",
               "Declares the property will not be owner-occupied"],
              ["Investment/NOO loans require a business-purpose certification"]))
-        docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
-             ["Current executed lease agreement", "Monthly rent amount",
-              "Lease term and tenant information"],
-             ["Lease required to document rental income for investment properties"]))
+        # Verification of Rent stays universal to every NOO loan (it is a
+        # borrower housing-history check, not a subject-property income
+        # document) -- its own evidence-based suppression already exists
+        # below (_VOR_DOCS, gated on mortgage-statement/rent-free-letter
+        # evidence, ticket 4274 AC6) and is correct as-is.
         docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
              ["Tenant verification and monthly rent confirmed", "Payment history if available"],
              ["Rental income verification required for investment properties"]))
+        # Round-4 UAT (30 Nov 2026) dig-more item 8: "FNMA Form 1007" was
+        # missing on a non-DSCR NOO loan (Flex Select, 12-month business
+        # bank-statement income) -- this pipeline previously only ever
+        # floored Form 1007/1025 as ALTERNATIVE evidence for the DSCR
+        # block's own "Rental Agreement" entry below, never as its own
+        # document_request. Guideline-grounded, confirmed via two
+        # independent real data sources: data/conditions_masterlist.json's
+        # MC-0013 ("Appraisal: 1007" -- "For non-owner occupied
+        # transactions, provide Form 1007 Comparative Rent Analysis") and
+        # MC-0740 ("Property: NOO" -- same requirement, with a signed
+        # rent-intent letter as the fallback when rental income isn't
+        # actually being used to qualify). Floored unconditionally on
+        # is_noo (matching MC-0013's literal unconditional wording) --
+        # distinct from "Rental Agreement" (a lease, which requires an
+        # existing tenant and is already correctly NOT over-asked per the
+        # fix below); Form 1007 is the appraiser's own market-rent form
+        # and carries no equivalent "no tenant yet" false-ask risk.
+        docs.append(_doc("FNMA Form 1007", "Property", "P2", "SOFT-STOP",
+             ["Single Family Comparable Rent Schedule completed by the appraiser",
+              "Market rent opinion for the subject property"],
+             ["Non-owner-occupied transactions require Form 1007 (or 1025 for 2-4 "
+              "units) to establish the subject property's market rent"],
+             guideline_reference=(
+                 _masterlist_human_citation("MC-0013") + "; " +
+                 _masterlist_human_citation("MC-0740")
+             )))
+        # "Rental Agreement" (the lease) used to be injected here
+        # unconditionally for EVERY non-owner-occupied loan, regardless of
+        # how the loan actually qualifies. Round-4 UAT (30 Nov 2026) found
+        # this as an over-ask on loan 3 (Flex Select, 12-month business
+        # bank-statement income, investment, rate/term refi, LLC): "Income
+        # is from bank statements, not rent; no lease condition and no
+        # lease in the file" -- there is no underwriter condition, no
+        # document, and it is not on the loan's Submission Requirements
+        # list. A lease is only relevant when the subject property's
+        # rental income is actually being used to qualify (DSCR), which is
+        # already covered below by the `is_dscr` block's own
+        # DSCR-specific "Rental Agreement" entry (lease OR Form 1007/1025
+        # market rent schedule). Removed from this universal is_noo block
+        # so a bank-statement/full-doc/1099/asset-depletion-qualified
+        # investor no longer gets an unneeded lease request.
+
+    # Universal housing-history floor (round-4 UAT, 30 Nov 2026 -- see
+    # _current_residence_basis' module comment): "all programs require
+    # verification of the borrower's housing history" per guideline, keyed
+    # off the CURRENT residence's own basis rather than occupancy/NOO
+    # status. Deliberately separate from the is_noo block's own
+    # NOO-always Verification of Rent above -- on an owner-occupied loan
+    # where the borrower currently rents their existing home (e.g. loan 1:
+    # new-construction primary purchase), nothing above would ever inject
+    # VOR at all. Same canonical type either way, so if BOTH triggers fire
+    # on the same loan (e.g. an investor who also currently rents) they
+    # collapse into one request downstream, not two.
+    basis = flags.get("current_residence_basis")
+    if basis == "rent" and "Verification of Rent" not in {d["document_type"] for d in docs}:
+        docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
+             ["Institutional VOR or, if a private-party landlord, a copy of the lease plus "
+              "12 consecutive months of canceled checks/bank statements/Venmo-PayPal "
+              "records", "Combined late mortgage/rental payments over the past 12 months "
+              "must be current at closing"],
+             ["Housing history verification is required for every program when the "
+              "borrower's current residence is rented"]))
+    elif basis == "livingrentfree":
+        docs.append(_doc("Rent-Free Letter", "Income", "P2", "SOFT-STOP",
+             ["Signed by the property owner", "Confirms the borrower resides there free of "
+              "any rent obligation"],
+             ["Borrowers living rent-free must provide a rent-free letter from the "
+              "property owner in place of a Verification of Rent"]))
+    elif basis == "own":
+        docs.append(_doc("Verification of Mortgage", "Credit", "P1", "SOFT-STOP",
+             ["12-month payment history for the current residence's mortgage",
+              "Current balance and payment amount"],
+             ["Housing history verification is required for every program when the "
+              "borrower's current residence carries its own mortgage"]))
 
     # Injected whenever has_reo OR is_refinance — mirrors _VOM_DOCS' own
     # negative-gate keep-condition below (`not has_reo and not is_refinance`
@@ -1232,17 +1399,26 @@ def conditional_docs(flags: dict) -> list[dict]:
     # backing for VOM — confirmed via 3x rerun testing to flip the doc-type
     # set 1-in-3 runs even though occupancy/REO/purpose were 100% stable
     # across those reruns (see _segoviano_consistency.py results).
-    if flags["has_reo"] or flags["is_refinance"]:
+    if (
+        (flags["has_reo"] or flags["is_refinance"])
+        and "Verification of Mortgage" not in {d["document_type"] for d in docs}
+    ):
         docs.append(_doc("Verification of Mortgage", "Credit", "P1", "SOFT-STOP",
              ["12-month payment history for all mortgages", "Current balance and payment amount"],
              ["Mortgage payment verification required for borrowers with existing real estate "
               "or an existing mortgage being refinanced"]))
 
     if flags["is_dscr"]:
-        docs.append(_doc("Rental Income Calculations Worksheet", "Income", "P1", "HARD-STOP",
-             ["DSCR ratio calculation", "Monthly rental income vs PITIA",
-              "Property cash-flow analysis"],
-             ["DSCR qualification requires a documented rental income calculation"]))
+        # "Rental Income Calculations Worksheet" (the DSCR ratio calc itself)
+        # used to be floored here unconditionally. Round-4 UAT (30 Nov 2026)
+        # AND round-5 UAT (2 Dec 2026, same real DSCR loan both times) both
+        # confirmed this as an over-ask: no underwriter condition, no such
+        # document in the file, not on the loan's Submission Requirements
+        # list, on both rounds. The DSCR ratio is underwriting's own
+        # internal work product computed FROM the lease/market-rent
+        # schedule below, not a separate document a borrower submits --
+        # removed. See _DSCR_SUPPRESSED (this also drops any LLM-freeform
+        # version of the same request, not just this floor).
         docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
              ["Current executed lease or market rent schedule (Form 1007/1025)",
               "Monthly rent amount"],
@@ -1253,6 +1429,24 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["HOA budget and financials", "Owner-occupancy ratio", "Litigation and insurance status",
               "Delinquent-dues percentage"],
              ["Condominium project review required for condo property types"]))
+        # Round-4 UAT (30 Nov 2026, loan 2, NY condo): "Condo Master
+        # Policy" missed -- distinct from the Condo PUD Questionnaire
+        # above (that's the HOA project-eligibility review; this is the
+        # HOA's own insurance policy). Guideline-grounded (data/
+        # guidelines.md's "CONDOMINIUM AND PUD PROJECT INSURANCE
+        # REQUIREMENTS"/"CONDO PROJECTS" sections).
+        docs.append(_doc("Condo Master Policy", "Property", "P1", "HARD-STOP",
+             ["HOA (or an HOA-authorized representative/trustee, if permitted by the "
+              "condo's legal documents) is the named insured",
+              "Covers the building/common areas under an \"all risk\"/\"special form\" "
+              "endorsement, or at minimum a \"broad form\" covered-causes-of-loss policy",
+              "Coverage amount is adequate for full replacement cost of the project",
+              "Not expired -- the earlier of 180 days prior to the note date or the "
+              "policy's own stated property-insurance expiration date"],
+             ["Master property insurance policy required for condominium projects per "
+              "NQMF guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "CONDOMINIUM AND PUD PROJECT INSURANCE REQUIREMENTS; CONDO PROJECTS"))
 
     # --- Ticket 4278: documents almost every loan needs ------------------
     # These were asked for on nearly every one of the 4 UAT test loans
@@ -1269,29 +1463,135 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["Wiring instructions on title company letterhead",
               "Bank name, routing number, and account number for funds transfer"],
              ["Wholesale transactions require the title company's own wiring instructions "
-              "on file before funds are disbursed"]))
+              "on file before funds are disbursed"],
+             guideline_reference=_masterlist_human_citation("MC-0773")))
         docs.append(_doc("Title Company E&O Insurance", "Title", "P2", "SOFT-STOP",
              ["Current, unexpired Errors & Omissions insurance certificate",
               "Title company name matches the title company handling this transaction"],
              ["Wholesale transactions require evidence the title company carries active "
-              "E&O coverage"]))
+              "E&O coverage"],
+             guideline_reference=_masterlist_human_citation("MC-0773")))
         docs.append(_doc("Closing Protection Letter", "Title", "P1", "HARD-STOP",
              ["Issued by the title insurance underwriter",
               "Names the lender as the party protected",
               "Covers the closing agent handling this transaction"],
              ["Wholesale transactions require a Closing Protection Letter protecting the "
-              "lender against closing-agent errors or fraud"]))
+              "lender against closing-agent errors or fraud"],
+             guideline_reference=_masterlist_human_citation("MC-0774")))
         docs.append(_doc("Property Tax Certificate", "Title", "P2", "SOFT-STOP",
              ["Current tax amount and assessed value", "Shows taxes are current (no delinquency)",
               "Property address matches the subject property"],
              ["Wholesale transactions require a property tax certificate confirming the "
-              "subject property's current tax status"]))
+              "subject property's current tax status"],
+             guideline_reference=_masterlist_human_citation("MC-0754")))
 
     docs.append(_doc("Appraisal Delivery Confirmation", "Property", "P2", "SOFT-STOP",
          ["Evidence the appraisal report was delivered to the borrower",
           "Delivery date on or before closing"],
          ["Every loan with an appraisal requires proof of the borrower's own copy of the "
-          "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"]))
+          "appraisal being delivered (TILA/ECOA appraisal-delivery rule)"],
+         guideline_reference=_masterlist_human_citation("MC-0016")))
+
+    # --- Round-4 UAT (30 Nov 2026): broker/TPO disclosures and the Fraud
+    # Report. These were in ALL FOUR UAT loans' real files -- "every
+    # production disclosure was uploaded" -- but the engine never created
+    # a condition for any of them at all: not a satisfaction-matching
+    # gap like the ones above, a complete absence of any deterministic or
+    # reliable-LLM source. Broker disclosures (Initial LE/Intent to
+    # Proceed/Locked LE) + Fraud Report alone were 16 of the report's 38
+    # total misses; closing them lifts measured recall from 65% to 80%
+    # (the report's own explicitly stated target) on these 4 loans.
+    # TPO-gated (is_wholesale) to match the report's own "(TPO)" labeling
+    # of every one of these conditions.
+    #
+    # "Loan Estimate" intentionally covers both "Initial LE" and "Locked
+    # LE" as ONE condition (same pattern as Bank Statement spanning
+    # multiple statement periods) rather than two separate document
+    # types: Task Tile's own category_id 984 ("Loan Estimate") is the
+    # same category for both the initial and any re-disclosed/locked
+    # copy, and there is no second, distinct category to split them on --
+    # see tools/shared/manifest_parser.py's CATEGORY_ID_TO_DOC_TYPE.
+    if flags["is_wholesale"]:
+        docs.append(_doc("Loan Estimate", "Compliance", "P1", "HARD-STOP",
+             ["Issued within 3 business days of application",
+              "Reflects the loan program, rate, and terms being originated",
+              "Re-disclosed after the rate is locked, if the locked terms "
+              "differ from the initial disclosure"],
+             ["TILA-RESPA requires a Loan Estimate be issued at application and "
+              "re-disclosed if terms change (e.g. at rate lock)"],
+             guideline_reference=(
+                 _masterlist_human_citation("MC-0638") + "; " +
+                 _masterlist_human_citation("MC-0651")
+             )))
+        docs.append(_doc("Acknowledgement of Intent to Proceed", "Compliance", "P2", "SOFT-STOP",
+             ["Signed and dated by the borrower",
+              "Dated on or after the Loan Estimate it acknowledges"],
+             ["TILA-RESPA requires evidence the borrower affirmatively elected to "
+              "proceed with the transaction after receiving the Loan Estimate"],
+             guideline_reference=_masterlist_human_citation("MC-0639")))
+        docs.append(_doc("Fraud Report", "Compliance", "P1", "HARD-STOP",
+             ["Third-party fraud/identity-verification report covering the subject "
+              "transaction and all borrowers", "No unresolved high-severity alerts"],
+             ["TPO-originated loans require a fraud report on file before approval"],
+             guideline_reference=_masterlist_human_citation("MC-0625")))
+        # Round-4 UAT (30 Nov 2026) dig-more item 7: "Initial CD Request"
+        # missing, same TPO-gated family as the 3 disclosures above.
+        # Guideline-grounded: data/conditions_masterlist.json's MC-0840
+        # ("WS- Closing: Initial CD Request- TO BE COMPLETED BY BROKER" --
+        # "WS" = Wholesale -- "Upload completed ICD Request Form or DSCR -
+        # ICD Waiver Request along with most recent prelim CD from title
+        # company and all applicable invoices", documents: "ICD
+        # Request/Waiver & Invoices"). Distinct document name from Title
+        # Invoice's existing "Matches fees disclosed on the Closing
+        # Disclosure/Loan Estimate" spec text -- no duplicate-name risk.
+        docs.append(_doc("Initial CD Request", "Compliance", "P2", "SOFT-STOP",
+             ["Completed ICD Request Form (or DSCR ICD Waiver Request)",
+              "Most recent preliminary Closing Disclosure from the title company",
+              "All applicable third-party invoices (appraisal, credit, etc.)"],
+             ["TPO/Wholesale transactions require the broker to submit an Initial CD "
+              "Request package before the Closing Disclosure can be issued"],
+             guideline_reference=_masterlist_human_citation("MC-0840")))
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 5: "Broker fee agreement /
+    # NY closing attorneys" missed. Two separate, independently-confirmed
+    # triggers (not guessed) -- data/conditions_masterlist.json's MC-0586/
+    # MC-0627/MC-0628/MC-0629 plus data/doctype_masterlist.json's full
+    # state-by-state broker/attorney-disclosure matrix:
+    #
+    # 1. NY Closing Attorneys is purely state-triggered, NOT
+    #    channel-gated -- New York requires attorney-supervised closings
+    #    on every loan regardless of broker/wholesale/retail channel (MC-
+    #    0586's own description names an attorney-approval process with
+    #    no channel mention at all).
+    # 2. State Broker Fee/Brokerage Agreements inherently require a
+    #    broker, i.e. is_wholesale (same reasoning already used for the
+    #    Loan Estimate/Intent to Proceed/Fraud Report TPO gate above).
+    #    Scoped to the states with real local fixture confirmation of the
+    #    property_state field itself (CA, NJ, IL) rather than guessing at
+    #    the other ~20 states doctype_masterlist.json also lists --
+    #    expanding this list is a confirmed-data question, not a code
+    #    change (see the round-4 acceptance-criteria doc).
+    if flags["property_state"] == "NY":
+        docs.append(_doc("NY Closing Attorneys", "Legal", "P1", "HARD-STOP",
+             ["Attorney is on the lender's approved NY Closing Attorney list, or a "
+              "completed NY Attorney Approval Form plus the attorney's E&O policy and "
+              "wiring instructions were submitted for an attorney not yet on that list"],
+             ["New York requires an approved attorney to close Non-QM loans"],
+             guideline_reference=_masterlist_human_citation("MC-0586")))
+    if flags["is_wholesale"] and flags["property_state"] in ("CA", "NJ", "IL"):
+        _state_broker_doc_names = {
+            "CA": "CA Broker Fee Agreement",
+            "NJ": "New Jersey Mortgage Broker Service Agreement Disclosure",
+            "IL": "IL Broker Fee Agreement",
+        }
+        _state_broker_mc_ids = {"CA": "MC-0627", "NJ": "MC-0628", "IL": "MC-0629"}
+        _broker_state = flags["property_state"]
+        docs.append(_doc(_state_broker_doc_names[_broker_state], "Compliance", "P2", "SOFT-STOP",
+             ["Fully executed by the borrower and the broker",
+              "States the exact broker compensation/fee amount for this transaction"],
+             [f"{_broker_state} requires a fully executed broker fee/compensation "
+              "agreement disclosure on wholesale-originated loans"],
+             guideline_reference=_masterlist_human_citation(_state_broker_mc_ids[_broker_state])))
 
     if flags["has_wage_or_1099_income"]:
         docs.append(_doc("W-2 or 1099 Tax Transcripts", "Income", "P1", "HARD-STOP",
@@ -1299,6 +1599,73 @@ def conditional_docs(flags: dict) -> list[dict]:
               "Transcript income matches the W-2/1099 used to qualify"],
              ["Wage/1099-qualified income must be cross-checked against the borrower's own "
               "IRS tax transcripts"]))
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 6: "Alt Doc Expense Letter"
+    # missing on a self-employed borrower whose income is 1099. Guideline-
+    # grounded: data/guidelines.md's IRS FORM 1099 (ALT DOC) section --
+    # "A 10% automatic expense ratio will apply when the 1099 is paid to
+    # the borrower individually. In the event the 1099 is paid to the
+    # borrower's business, the loan may be considered, however an Expense
+    # Letter from the borrower's CPA/EA/PTIN licensed tax preparer is
+    # required." income_doc_type == "1099" is only set when EVERY income
+    # label is 1099 (derive_flags above), and is_self_employed_borrower
+    # is sourced from the SAME application-level signal
+    # (EmploymentBorrowerSelfEmployedIndicator on that 1099 income
+    # source's own employer record -- see xml_parser.py's
+    # _extract_income_sources) that already backs the existing
+    # _apply_1099_owner_backstop business-name-match logic in
+    # merger_tools.py -- i.e. "self-employed AND 1099-qualified" IS the
+    # "1099 paid to the borrower's own business" case, not a guess at a
+    # separate undiscovered field.
+    if flags["is_self_employed_borrower"] and flags["income_doc_type"] == "1099":
+        docs.append(_doc("Expense Letter", "Income", "P1", "HARD-STOP",
+             ["Prepared and signed by the borrower's CPA, EA, or PTIN-licensed tax "
+              "preparer", "States the expense ratio used to determine qualifying income "
+              "from the 1099 paid to the borrower's business"],
+             ["1099 income paid to the borrower's own business requires an Expense "
+              "Letter to determine qualifying income, per NQMF Alt Doc guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "IRS FORM 1099 (ALT DOC)"))
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 9: "Certificate of
+    # Occupancy / Tax Estimate" for new construction. Guideline-grounded,
+    # confirmed via TWO independent real data sources: data/guidelines.md's
+    # NEW CONSTRUCTION section ("Certificate of Occupancy, when required
+    # per municipality"; "Taxes must be based on the improved value...
+    # use 1.5% of the purchase price or the documented tax rate") and
+    # data/conditions_masterlist.json's MC-0678 ("New Construction:
+    # Certificate of Occupancy Required.") and MC-0690 ("New Construction:
+    # Tax Estimate" -- "Provide a copy of the tax bill and an estimate
+    # from the county or other acceptable source showing the estimated
+    # taxes of the improved property", documents: "Title: New
+    # Construction Property Estimator"). The document names/specs are
+    # confirmed from real guideline/condition text; the is_new_construction
+    # TRIGGER itself is not live-verified against a real sample -- no
+    # local fixture is new construction (see xml_parser.py's module
+    # comment). Certificate of Occupancy kept SOFT-STOP (the guideline's
+    # own "when required per municipality" caveat means it may genuinely
+    # not apply on every new-construction loan).
+    if flags["is_new_construction"]:
+        docs.append(_doc("Certificate of Occupancy", "Property", "P2", "SOFT-STOP",
+             ["Issued by the municipality, when required by the municipality",
+              "Confirms the improved property passed final inspection"],
+             ["New construction properties require a Certificate of Occupancy when "
+              "the municipality requires one"],
+             guideline_reference=(
+                 "NQM Funding, LLC Underwriting Guidelines: NEW CONSTRUCTION | " +
+                 _masterlist_human_citation("MC-0678")
+             )))
+        docs.append(_doc("Tax Estimate", "Property", "P1", "HARD-STOP",
+             ["Copy of the tax bill", "Estimate from the county (or other acceptable "
+              "source) of the taxes on the improved property"],
+             ["New construction properties have no assessed tax history yet -- "
+              "qualifying taxes must be based on the improved value via a documented "
+              "estimate (guideline default: 1.5% of the purchase price if no estimate "
+              "is available)"],
+             guideline_reference=(
+                 "NQM Funding, LLC Underwriting Guidelines: NEW CONSTRUCTION | " +
+                 _masterlist_human_citation("MC-0690")
+             )))
 
     if flags["is_llc"]:
         # Operating Or Partnership Agreement is already handled separately
@@ -1317,6 +1684,82 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["IRS-issued EIN document (CP 575, EIN confirmation, or SS-4)",
               "Entity name matches the loan application and vesting documents"],
              ["Multi-member LLCs require an EIN on file per NQMF guidelines"]))
+        # Round-4 UAT (30 Nov 2026): "Entity Guaranty on LLC loans" was
+        # missed on both LLC loans in the report (3 and 4) -- entirely
+        # dependent on the per-module LLM, same gap the rest of this
+        # is_llc block already closed for Articles of Organization/EIN.
+        # Guideline-grounded (data/guidelines.md's "Personal Guaranty"
+        # section): NOT required only when every member signs the Note
+        # both personally AND as a member of the entity on the mortgage;
+        # otherwise required from all borrowers, with an extra rule for
+        # any non-borrower member holding >=50% ownership. That signing
+        # arrangement isn't a signal this engine has (it's decided at
+        # closing, not on the loan file at this stage), so this is floored
+        # as a SOFT-STOP review item rather than a HARD-STOP, with the
+        # guideline's own carve-out spelled out in the reason so a reviewer
+        # can quickly confirm whether it actually applies.
+        docs.append(_doc("Entity Guaranty", "Compliance", "P2", "SOFT-STOP",
+             ["Executed by all borrowers (or, if any non-borrower member holds 50% or "
+              "greater ownership in the entity, by that member as well)",
+              "References the final terms on the loan",
+              "Not required if every member instead signs the Note personally AND as a "
+              "member of the entity on the mortgage"],
+             ["Personal Guaranty is required for LLC-vested loans unless every member "
+              "signs the Note both individually and as a member of the entity"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "Personal Guaranty"))
+
+    if flags.get("has_gift"):
+        # Round-4 UAT (30 Nov 2026): "Gift" missed on loans 1 and 2 --
+        # _GIFT_DOCS (above) only ever SUPPRESSES a gift-letter request the
+        # LLM happened to draft when has_gift is False; nothing ever
+        # deterministically floors one when has_gift IS True, so it was
+        # entirely dependent on the per-module LLM noticing the gift
+        # indicator on its own, which it consistently didn't. Guideline-
+        # grounded (data/guidelines.md's "Gift Documentation Requirements"
+        # + "Verifying Donor Ability and Transfer of the Gift Funds").
+        docs.append(_doc("Gift Letter", "Assets", "P1", "HARD-STOP",
+             ["Donor's name, address, phone, and relationship to borrower "
+              "(relative, spouse, or domestic partner)",
+              "Dollar amount of the gift",
+              "Donor's statement that no repayment is expected",
+              "Donor is not, and has no affiliation with, the builder, developer, real "
+              "estate agent, or any other interested party to the transaction"],
+             ["Gift funds detected in the asset documentation -- a signed gift letter is "
+              "required per NQMF guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "Gift Documentation Requirements"))
+        docs.append(_doc("Gift Funds Verification", "Assets", "P1", "SOFT-STOP",
+             ["Evidence the funds are in the donor's account, or evidence of transfer "
+              "into the borrower's account (donor check + borrower deposit slip, donor "
+              "withdrawal slip + borrower deposit slip, donor check to the closing agent, "
+              "wire transfer evidence, or a settlement statement showing receipt)"],
+             ["Donor ability and transfer of gift funds must be verified per NQMF "
+              "guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "Verifying Donor Ability and Transfer of the Gift Funds"))
+
+    if flags.get("is_permanent_resident"):
+        # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card"
+        # missed -- entirely dependent on the per-module LLM, which never
+        # proposed it. Guideline-grounded (data/guidelines.md's
+        # "PERMANENT RESIDENT ALIENS" section): acceptable evidence is an
+        # unexpired I-551 Permanent Resident Card (Green Card), a
+        # 10-year I-551 that hasn't expired, a 2-year conditional I-551
+        # paired with a Form I-751 when expiring within 90 days, or an
+        # unexpired foreign passport carrying the specific I-551 stamp.
+        docs.append(_doc("Permanent Resident Card", "Cross-Cutting", "P1", "HARD-STOP",
+             ["I-551 Permanent Resident Card (Green Card) with no expiration date, OR",
+              "I-551 Permanent Resident Card issued for 10 years that has not expired, OR",
+              "I-551 Conditional Permanent Resident Card (2-year) accompanied by Form "
+              "I-751 requesting removal of conditions when expiring within 90 days of "
+              "the 2-year conditional expiration, OR",
+              "Unexpired foreign passport bearing an unexpired 'Processed for I-551' "
+              "stamp evidencing lawful permanent residence"],
+             ["Borrower's citizenship is Permanent Resident Alien -- evidence of lawful "
+              "permanent residency is required per NQMF guidelines"],
+             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
+             "PERMANENT RESIDENT ALIENS"))
 
     if flags.get("appraisal_different_lender"):
         docs.append(_doc("Appraisal Transfer Letter", "Property", "P1", "HARD-STOP",
@@ -1352,6 +1795,27 @@ _DSCR_SUPPRESSED = {
     # (engine accuracy report, 17 Nov 2026, PC-02): predicted on 511 with
     # zero requirements (no document in the file, underwriter never asked).
     "irs 4506-c authorization", "4506-c", "4506c",
+    # NOTE: "Rental Income Calculations Worksheet" is deliberately NOT in
+    # this set. Round-5 UAT (2 Dec 2026) showed it's an over-ask on a DSCR
+    # *refinance* (loan 4: "no underwriter condition, no such worksheet in
+    # the file, not on the Submission Requirements list") but a correct,
+    # underwriter-backed prediction on a DSCR *purchase* (loan 2: not
+    # flagged wrong at all -- counted under "right"). See
+    # _DSCR_REFINANCE_SUPPRESSED below, gated on is_dscr AND is_refinance
+    # together, instead of blanket-suppressing it for every DSCR loan.
+}
+
+# Suppressed only for DSCR REFINANCE loans specifically (not DSCR purchase —
+# see the note on _DSCR_SUPPRESSED above for why these two must stay apart).
+_DSCR_REFINANCE_SUPPRESSED = {
+    # Round-4/round-5 UAT (30 Nov + 2 Dec 2026, same real DSCR *refinance*
+    # loan both rounds): confirmed as a repeat over-ask -- no underwriter
+    # condition, no document, not on Submission Requirements, on both
+    # rounds. The DSCR ratio is underwriting's own internal work product
+    # computed FROM the lease/market-rent schedule (this block's own
+    # "Rental Agreement" entry, which stays), not a separate borrower-
+    # submitted document.
+    "rental income calculations worksheet",
 }
 
 # Bank-statement income loans qualify on deposits, not wage/full-doc income —
@@ -1369,6 +1833,22 @@ _BANK_STATEMENT_SUPPRESSED = {
     # report, 17 Nov 2026, PC-02): predicted on 512 with 3 documents linked
     # and zero requirements listed.
     "irs 4506-c authorization", "4506-c", "4506c",
+    # Round-5 UAT (2 Dec 2026, real NOO/investment loan qualified on 12-
+    # month business bank statements, not DSCR and not rental income):
+    # "Current Lease Agreement" and "Rental Income Calculations Worksheet"
+    # both confirmed over-asks -- "income is from bank statements, not
+    # rent; no lease condition and no lease in the file", "no underwriter
+    # condition, no such worksheet in the file, not on the Submission
+    # Requirements list". A bank-statement borrower isn't qualifying via
+    # the subject property's rental income/DSCR ratio either, regardless
+    # of occupancy -- these only belong in the is_dscr block above (or
+    # ticket 4274's own Rental Agreement-via-is_noo removal, now gone
+    # entirely). "rental agreement" is the pre-display-name canonical key
+    # (see tools/shared/normalize.py's apply_output_display_name --
+    # "Rental Agreement" -> "Current Lease Agreement" happens AFTER this
+    # gate runs).
+    "rental agreement", "lease agreement", "lease",
+    "rental income calculations worksheet",
 }
 
 _PURCHASE_SUPPRESSED = {
@@ -1410,7 +1890,7 @@ _LARGE_DEPOSIT_DOCS = {
 }
 _GIFT_DOCS = {
     "gift", "gift letter", "gift funds", "gift letter and donor documentation",
-    "gift funds documentation",
+    "gift funds documentation", "gift funds verification",
 }
 # Verification of existing mortgage payment history — only relevant when the
 # borrower has an existing mortgage (owns other property, or is refinancing).
@@ -1508,6 +1988,9 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
 
         if flags["is_dscr"] and dt in _DSCR_SUPPRESSED:
             drop = True
+        elif (flags["is_dscr"] and flags["is_refinance"]
+              and dt in _DSCR_REFINANCE_SUPPRESSED):
+            drop = True
         elif flags["is_bank_statement"] and dt in _BANK_STATEMENT_SUPPRESSED:
             drop = True
         elif flags["is_purchase"] and dt in _PURCHASE_SUPPRESSED:
@@ -1525,7 +2008,8 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
         elif dt in _GIFT_DOCS and not flags["has_gift"]:
             drop = True
         elif (dt in _VOM_DOCS and not flags["has_reo"]
-              and not flags["is_refinance"]):
+              and not flags["is_refinance"]
+              and flags.get("current_residence_basis") != "own"):
             drop = True
         elif dt in _VOD_DOCS and flags["has_asset_statement"]:
             drop = True
@@ -1652,6 +2136,31 @@ def apply_deterministic_rules(
             if (
                 canon(cand.get("document_type") or "") == "title invoice"
                 and not flags.get("has_title_invoice_evidence")
+            ):
+                continue
+            # Round-5 UAT (2 Dec 2026): a second, narrow carve-out of the
+            # same shape. The eligibility engine's "profit and loss"
+            # required_doc_category (see _eligibility_category_doc_map
+            # above, MC-0521 "Alt Doc Expense Letter or P&L") names a
+            # generic alt-doc condition that bundles TWO acceptable
+            # alternatives, not a P&L-specific requirement -- confirmed via
+            # data/guidelines.md's BUSINESS BANK STATEMENTS (ALT DOC)
+            # section, whose 3 calculation options are a flat 50% expense
+            # ratio (no extra document at all), a P&L-based ratio, or a
+            # third-party Expense Statement/Letter. Unconditionally
+            # flooring "Profit and Loss" here for a borrower who actually
+            # qualified on 12-month business bank statements was confirmed
+            # as a real over-ask ("the underwriter asked for an expense
+            # letter, not a P&L") -- derive_income_docs()'s own
+            # "bank statement" branch already asks for the right generic
+            # analysis document (Non QM Bank Statement Analysis Worksheet)
+            # without committing to a specific sub-method, so skip this
+            # candidate rather than let it bypass _BANK_STATEMENT_SUPPRESSED
+            # (which already lists "profit and loss" for exactly this
+            # reason on every other path).
+            if (
+                canon(cand.get("document_type") or "") == "profit and loss"
+                and flags.get("is_bank_statement")
             ):
                 continue
             # candidate may itself be gated out — UNLESS bypass_negative_gates
@@ -1988,6 +2497,71 @@ def _load_guideline_specs() -> dict:
     return _guideline_specs_cache
 
 
+_MASTERLIST_PATH = _os.path.join(
+    _os.path.dirname(_os.path.dirname(__file__)), "data", "conditions_masterlist.json"
+)
+_masterlist_conditions_cache: dict | None = None
+
+
+def _load_masterlist_conditions() -> dict:
+    global _masterlist_conditions_cache
+    if _masterlist_conditions_cache is None:
+        try:
+            with open(_MASTERLIST_PATH, "r", encoding="utf-8") as f:
+                data = _json.load(f)
+            _masterlist_conditions_cache = {c["id"]: c for c in data.get("conditions", [])}
+        except (OSError, _json.JSONDecodeError, KeyError, TypeError):
+            _masterlist_conditions_cache = {}
+    return _masterlist_conditions_cache
+
+
+# A handful of masterlist conditions have no `description` text at all, or
+# one so short/truncated it reads as a dangling fragment rather than a real
+# sentence (the source spreadsheet's `description` column was apparently
+# meant to be filled in dynamically per-loan in a few cases, e.g. "For
+# years:" with nothing after the colon) -- hand-written, human-readable
+# fallbacks for just these. Confirmed as of 7 Dec 2026 (every other
+# masterlist id referenced anywhere in this file has a real, complete
+# description) by scanning every MC-#### id this file or
+# data/canonical_doc_specs.json actually cites for descriptions under 15
+# characters.
+_MASTERLIST_DESCRIPTION_FALLBACK = {
+    "MC-0514": "Personal tax return transcripts for the required tax year(s) must be provided",
+    "MC-0627": "A fully executed CA Broker Fee Agreement is required",
+    "MC-0628": "A fully executed broker fee/compensation agreement disclosure is required",
+    "MC-0629": "A fully executed IL Broker Fee Agreement is required",
+    "MC-0678": "A Certificate of Occupancy is required for new construction properties, when required by the municipality",
+}
+
+
+def _masterlist_human_citation(condition_id: str) -> str:
+    """Human-readable, frontend-safe citation for one
+    data/conditions_masterlist.json condition.
+
+    Deliberately does NOT surface the file path (not a reader-facing
+    detail) or the raw `title` field, which is terse internal spreadsheet
+    shorthand (e.g. "CORR:  Pricing", "WS-  Closing:  Initial CD Request-
+    TO BE COMPLETED BY BROKER") -- instead uses the much more legible
+    `description` field, which is the actual plain-English instruction
+    text underwriters already see in the loan origination system. Added 7
+    Dec 2026 per user request: "please make it human readable ... since
+    we are pushing this to the front end it should be good.\""""
+    conditions = _load_masterlist_conditions()
+    record = conditions.get(condition_id)
+    if not record:
+        return f"NQM Funding, LLC Submission Requirements, Condition {condition_id}"
+    # Hand-written overrides take priority -- these specific ids' raw
+    # `description` text is known-bad (empty, or a dangling fragment like
+    # "For years:"), not just missing.
+    if condition_id in _MASTERLIST_DESCRIPTION_FALLBACK:
+        text = _MASTERLIST_DESCRIPTION_FALLBACK[condition_id]
+    else:
+        text = (record.get("description") or "").strip()
+    if not text:
+        text = (record.get("title") or "").strip()
+    return f"NQM Funding, LLC Submission Requirements, Condition {condition_id}: {text}"
+
+
 # Condition keys resolvable from our scenario flags. Values are matched by
 # substring against the (lowercased, space-normalized) raw condition value,
 # since the guideline extraction's value spellings vary
@@ -2235,22 +2809,463 @@ def _resolve_condition(condition: str | None, flags: dict) -> bool:
     return all(results)
 
 
-def guideline_canonical_specs(doc_type: str, flags: dict) -> list[str] | None:
+_presence_classification_cache: dict[str, str] | None = None
+
+# Human-readable phrasing for each scenario flag, used to translate
+# derive_flags()' internal boolean names (e.g. "is_wholesale") into plain
+# English for the presence_requirement() clause pushed to the frontend --
+# never surface a raw flag/variable name to a reader who isn't an engineer.
+_FLAG_HUMAN_LABEL: dict[str, str] = {
+    "is_wholesale": "wholesale/TPO (broker or correspondent) transactions",
+    "is_retail": "retail-originated transactions",
+    "is_correspondent": "correspondent-channel transactions",
+    "is_llc": "loans vested in an LLC",
+    "is_noo": "non-owner-occupied (investment) properties",
+    "is_owner_occupied": "owner-occupied properties",
+    "is_purchase": "purchase transactions",
+    "is_refinance": "refinance transactions",
+    "is_new_construction": "new construction properties",
+    "is_condo": "condominium properties",
+    "is_multi_unit": "multi-unit properties",
+    "is_5_8_unit": "5-8 unit properties",
+    "is_dscr": "DSCR (investor cash flow) loans",
+    "is_bank_statement": "bank statement income programs",
+    "is_self_employed_borrower": "self-employed borrowers",
+    "is_foreign_national": "foreign national borrowers",
+    "is_permanent_resident": "permanent resident alien borrowers",
+    "is_itin": "ITIN borrowers",
+    "has_gift": "loans using gift funds",
+    "has_reo": "borrowers with other real estate owned",
+    "has_asset_statement": "loans with asset statements on file",
+    "has_bank_statement_income": "borrowers qualifying with bank statement income",
+    "has_wage_or_1099_income": "borrowers with wage or 1099 income",
+    "has_full_doc_income": "full documentation income",
+    "has_large_deposits": "accounts with large deposits that need to be sourced",
+    "has_emd_evidence": "transactions with earnest money deposit evidence on file",
+    "has_mortgage_statement_evidence": "borrowers with an existing mortgage on file",
+    "has_rent_free_letter": "borrowers living rent-free",
+    "has_appraisal_rent_schedule": "appraisals that already include a rent schedule",
+    "has_title_invoice_evidence": "files that already have title invoice evidence on file",
+    "flood_insurance_required": "properties located in a flood zone",
+    "appraisal_different_lender": "appraisals transferred from a different lender",
+    "has_any_income_data": "loans with income data on file",
+    "has_loan_application": "loans with a loan application on file",
+    "current_residence_basis": "the borrower's current residence situation",
+}
+
+
+def _humanize_triggers(triggers: list[str]) -> str:
+    """Translate a list of "flag_name=True"/"flag_name=False" internal
+    trigger strings into a plain-English scenario description, de-duped
+    and order-preserved."""
+    phrases: list[str] = []
+    for t in triggers:
+        flag, _, val = t.partition("=")
+        label = _FLAG_HUMAN_LABEL.get(flag, flag.replace("_", " "))
+        phrases.append(label if val != "False" else f"anything other than {label}")
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for p in phrases:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    return " or ".join(uniq)
+
+
+def _build_presence_classification() -> dict[str, str]:
+    """For every canonical doc_type, classify WHEN it is actually injected
+    into a real loan's document_requests -- computed live from the actual
+    code paths that produce document_requests (never hand-maintained, so it
+    can't silently drift from real pipeline behavior as scenarios change):
+
+      1. mandatory_docs() -- the genuinely unconditional floor, injected on
+         every single loan regardless of scenario.
+      2. conditional_docs(flags) -- scenario-gated. Classified by flipping
+         each boolean scenario flag one at a time off an all-default
+         baseline and recording which doc types appear/disappear (a few
+         items in conditional_docs() are actually unconditional themselves
+         -- present in the all-flags-default baseline -- and get folded
+         into the "always required" bucket too, e.g. Appraisal Delivery
+         Confirmation).
+      3. _eligibility_category_doc_map() -- gated by whether THIS loan's own
+         eligibility engine output (eligibility.json) flags a specific
+         category as a Minimum Required Document. Not derivable from a
+         fixed flag; varies loan-to-loan by qualifying program.
+      4. _income_docs_for_entry() -- gated by the borrower's resolved income
+         documentation type (bank statement / P&L / 1099 / asset / full-doc
+         self-employed / full-doc wage-earner).
+
+    Anything left over has no deterministic positive trigger anywhere in
+    this codebase -- it is only ever produced when an LLM module judges it
+    relevant to that specific loan's facts (e.g. Business Narrative, Proof
+    Self Employment). Added 7 Dec 2026 per user request: "are those always
+    present? ... can we append it [to the guideline reference] that it is
+    present due to x scenario.\"
+
+    Keys are run through the SAME canonical-name resolution
+    (tools.merger_tools._canonical_doc_type) used everywhere else a
+    document_type gets grouped/matched -- e.g. mandatory_docs() emits the
+    literal string "Government-Issued Photo ID" but data/
+    canonical_doc_specs.json's (and every real document_request's) true
+    canonical key is "government id"; without resolving through the same
+    alias map here too, lookups for any doc type whose _doc()-call literal
+    differs from its post-alias canonical key would silently miss and fall
+    through to the "no deterministic trigger" default -- wrong for a type
+    that actually IS unconditionally required. Imported lazily (not at
+    module top-level) since tools.merger_tools imports tools.doc_rules
+    functions itself -- see merge_document_requests()'s own local import of
+    apply_guideline_canonicalization et al. for the established pattern."""
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    result: dict[str, str] = {}
+
+    always_required_note = (
+        "Required for every loan, regardless of scenario \u2014 part of NQM "
+        "Funding, LLC's unconditional submission floor."
+    )
+    for d in mandatory_docs():
+        result[_canon(d["document_type"])] = always_required_note
+
+    base_flags = derive_flags({})
+    bool_flags = [k for k, v in base_flags.items() if isinstance(v, bool)]
+
+    def _doc_set(flags: dict) -> set[str]:
+        return {_canon(d["document_type"]) for d in conditional_docs(flags)}
+
+    baseline = _doc_set(dict(base_flags))
+    for key in baseline:
+        result.setdefault(key, always_required_note)
+
+    trigger_map: dict[str, list[str]] = {}
+    for flag in bool_flags:
+        flags = dict(base_flags)
+        flags[flag] = not base_flags[flag]
+        docs_on = _doc_set(flags)
+        for key in docs_on - baseline:
+            trigger_map.setdefault(key, []).append(f"{flag}=True")
+        for key in baseline - docs_on:
+            trigger_map.setdefault(key, []).append(f"{flag}=False")
+    for key, triggers in trigger_map.items():
+        result.setdefault(key, f"Required only for {_humanize_triggers(triggers)}.")
+
+    for cat_key, doc in _eligibility_category_doc_map().items():
+        key = _canon(doc["document_type"])
+        result.setdefault(key, (
+            f"Required when this loan's eligibility and documentation review "
+            f"identifies it as needed for the specific loan program "
+            f'(category: "{cat_key.title()}").'
+        ))
+
+    income_patterns = [
+        ("bank statement income", "bank statement", "wage earner"),
+        ("profit & loss (P&L) income", "profit and loss cpa", "self employed"),
+        ("1099 income", "1099", "wage earner"),
+        ("asset-based qualification", "asset", "wage earner"),
+        ("full documentation income for a self-employed borrower", "full documentation", "self employed"),
+        ("full documentation income for a wage-earning (W-2) borrower", "full documentation", "wage earner"),
+    ]
+    for label, resolved_doc, borrower_type in income_patterns:
+        for d in _income_docs_for_entry(resolved_doc, borrower_type):
+            key = _canon(d["document_type"])
+            result.setdefault(key, f"Required when the borrower qualifies using {label}.")
+
+    return result
+
+
+def _presence_classification() -> dict[str, str]:
+    global _presence_classification_cache
+    if _presence_classification_cache is None:
+        _presence_classification_cache = _build_presence_classification()
+    return _presence_classification_cache
+
+
+_canonical_display_name_cache: dict[str, str] | None = None
+
+
+def _build_canonical_display_names() -> dict[str, str]:
+    """Reverse map: canonical doc_type key -> the properly-cased display
+    string actually used for that doc_type's `document_type` field on real
+    document_requests (e.g. "emd check" -> "EMD Check", "itin" -> "ITIN",
+    "ucdp ssr" -> "UCDP SSR") -- built live from every _doc() call-site
+    literal across mandatory_docs()/conditional_docs()/
+    _eligibility_category_doc_map()/_income_docs_for_entry() (the same
+    introspection approach as _build_presence_classification()), so
+    acronym casing is read from the real literal used elsewhere rather
+    than hand-guessed with something like str.title() (which would mangle
+    "ITIN" into "Itin", "UCDP SSR" into "Ucdp Ssr", "EMD Check" into "Emd
+    Check", etc). Falls back to .title() only for a canonical key that
+    never appears as a hardcoded _doc() literal -- i.e. purely
+    LLM-freeform doc types, none of which have acronym-casing concerns
+    (Business Narrative, Balance Sheet, ...). Added 7 Dec 2026 per user
+    request: cross_document_checks' cross_references list should use "the
+    names that we use for document type so that it is consistent.\""""
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    result: dict[str, str] = {}
+
+    def _record(literal: str) -> None:
+        result.setdefault(_canon(literal), literal)
+
+    for d in mandatory_docs():
+        _record(d["document_type"])
+
+    base_flags = derive_flags({})
+    bool_flags = [k for k, v in base_flags.items() if isinstance(v, bool)]
+    flag_combos = [dict(base_flags)]
+    for flag in bool_flags:
+        flags = dict(base_flags)
+        flags[flag] = not base_flags[flag]
+        flag_combos.append(flags)
+    for flags in flag_combos:
+        for d in conditional_docs(flags):
+            _record(d["document_type"])
+
+    for doc in _eligibility_category_doc_map().values():
+        _record(doc["document_type"])
+
+    income_patterns = [
+        ("bank statement", "wage earner"),
+        ("profit and loss cpa", "self employed"),
+        ("1099", "wage earner"),
+        ("asset", "wage earner"),
+        ("full documentation", "self employed"),
+        ("full documentation", "wage earner"),
+    ]
+    for resolved_doc, borrower_type in income_patterns:
+        for d in _income_docs_for_entry(resolved_doc, borrower_type):
+            _record(d["document_type"])
+
+    return result
+
+
+def _canonical_display_names() -> dict[str, str]:
+    global _canonical_display_name_cache
+    if _canonical_display_name_cache is None:
+        _canonical_display_name_cache = _build_canonical_display_names()
+    return _canonical_display_name_cache
+
+
+def canonical_display_name(doc_type: str) -> str:
+    """Properly-cased display name for a canonical doc_type key, matching
+    the SAME casing convention real document_requests use for their own
+    `document_type` field -- preserves acronyms (ITIN, UCDP, EMD, FNMA,
+    EIN, ...) instead of naively Title-casing them.
+
+    Checks, in order: (1) tools.shared.normalize.apply_output_display_name
+    -- the handful of deliberate last-mile renames real output already
+    applies (e.g. "loan application (1003)" -> "Initial Loan Application
+    (1003)", "borrowers authorization" -> "Borrowers Authorization",
+    "federal tax id number" -> "Federal EIN"); (2) the live-built reverse
+    map above; (3) Python's own .title() as a final fallback. Used
+    anywhere a canonical key (e.g. from data/canonical_doc_specs.json's
+    `cross_references` lists) needs to read exactly like the document_type
+    values it's being compared/displayed alongside."""
+    from tools.shared.normalize import apply_output_display_name
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    if not doc_type:
+        return doc_type or ""
+    key = _canon(doc_type)
+    overridden = apply_output_display_name(key)
+    if overridden.strip().lower() != key:
+        return overridden
+    names = _canonical_display_names()
+    if key in names:
+        return names[key]
+    return key.title()
+
+
+def presence_requirement(doc_type: str) -> str:
+    """Short, code-verified clause describing WHEN this canonical doc_type
+    is actually required on a real loan (always / scenario-triggered /
+    eligibility-engine-gated / income-profile-driven / no deterministic
+    trigger at all) -- see _build_presence_classification(). This is
+    supplemental to (and appended onto) guideline_source_reference(), which
+    only explains WHERE a requirement's specification TEXT came from, not
+    WHEN the document itself gets required."""
+    from tools.merger_tools import _canonical_doc_type as _canon
+
+    key = _canon(doc_type) if doc_type else ""
+    classification = _presence_classification()
+    if key in classification:
+        return classification[key]
+    return (
+        "Required only in certain scenarios, based on the specific facts "
+        "of this loan file."
+    )
+
+
+def guideline_source_reference(doc_type: str) -> str:
+    """Return a human-readable citation of where this canonical doc_type's
+    specifications were extracted from, or "" if this doc_type isn't
+    covered by the guideline-sourced library, or has no recorded citation
+    either way.
+
+    Two citation sources, checked in order:
+    1. `source_headings` -- data/guidelines.md section heading(s), when
+       this doc_type's requirements are genuinely discussed in NQM
+       Funding's own underwriting guidelines text (confirmed by reading
+       the actual section, not just a keyword match -- see the 3 Dec 2026
+       addendum below for which entries were verified this way).
+    2. `source_masterlist_ids` -- data/conditions_masterlist.json MC-####
+       entries, for doc types that are standard closing/legal/IRS forms
+       genuinely NOT discussed in guidelines.md's own text (e.g. Payoff
+       Statement, Form 1040, Balance Sheet, LOE for HOA Dues) but that do
+       have a corresponding masterlist condition -- same citation style
+       already used for CA Broker Fee Agreement / Initial CD Request /
+       FNMA Form 1007's hardcoded guideline_reference values elsewhere in
+       this file.
+
+    Deliberately does NOT fall back to a generic/unconfirmed citation when
+    neither source has a genuine match (e.g. Prequal Response Form, Title
+    Invoice, plain Borrower Authorization) -- fabricating a plausible-
+    looking but unverified citation would be worse than an honest "".
+
+    Surfaced into each document_request's `guideline_reference` output
+    field (see tools/shared/normalize.py's _CANONICAL_FIELDS -- that field
+    already existed, reserved for an LLM-supplied `source_guideline`, but
+    was always empty in practice since no per-module prompt actually asks
+    for one). Added 2 Dec 2026 per user request: "since we are basing it
+    from the guidelines... add additional reference" showing where in the
+    guidelines each generated condition came from; extended 3 Dec 2026 per
+    user request to cover every doc type the guideline-sourced library
+    knows about, not just the ones that happened to have headings already."""
+    lib = _load_guideline_specs()
+    entry = lib.get(doc_type)
+    if not entry:
+        return ""
+    headings = entry.get("source_headings")
+    if headings:
+        return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(headings)
+    masterlist_ids = entry.get("source_masterlist_ids")
+    if masterlist_ids:
+        return "; ".join(_masterlist_human_citation(m["id"]) for m in masterlist_ids)
+    return ""
+
+
+def apply_presence_annotation(docs: list[dict], canonical_fn=None) -> int:
+    """Stamp `presence_requirement()`'s clause onto every document
+    request's own `presence_requirement` field, mutating in place. Runs
+    over ALL documents (not just ones covered by
+    data/canonical_doc_specs.json), since presence/trigger classification
+    comes from mandatory_docs() / conditional_docs() /
+    _eligibility_category_doc_map() / _income_docs_for_entry(),
+    independent of whether a guideline-text citation exists for that doc
+    type.
+
+    Originally appended as " | Presence: ..." onto the whole-document
+    `guideline_reference` field -- moved to its own dedicated field 9 Dec
+    2026 when `guideline_reference` was retired in favor of a per-
+    REQUIREMENT citation on each entry in `specifications`/
+    `satisfied_specifications` (see
+    tools.merger_tools.attach_per_spec_guideline_references). Presence
+    answers a different question ("when is this document required at
+    all") than a guideline citation ("where did this specific requirement
+    text come from"), so it never belonged jammed into the same string in
+    the first place -- this split just makes that explicit.
+
+    Returns the number of documents annotated. Added 7 Dec 2026 per user
+    request: "are those always present? ... can we append it [to the
+    guideline reference] that it is present due to x scenario.\""""
+    touched = 0
+    for dr in docs:
+        raw_type = dr.get("document_type") or ""
+        if not raw_type:
+            continue
+        ct = canonical_fn(raw_type.strip().lower()) if canonical_fn else raw_type.strip().lower()
+        if not dr.get("presence_requirement"):
+            dr["presence_requirement"] = presence_requirement(ct)
+            touched += 1
+    return touched
+
+
+_spec_guideline_lookup_cache: dict[str, dict[str, str]] | None = None
+
+
+def _build_spec_guideline_lookup() -> dict[str, dict[str, str]]:
+    """Build {canonical_doc_type: {item_text: guideline_reference}} for
+    every item in every data/canonical_doc_specs.json entry -- the per-
+    REQUIREMENT citation (not the old per-DOCUMENT one) used throughout
+    this module.
+
+    Citation source per item, checked in order:
+    1. The item's own `heading` (data/guidelines.md section this specific
+       requirement was extracted from -- see tag_headings-style tooling
+       that populated this field 9 Dec 2026; previously only tracked in
+       aggregate across the whole doc_type, which is exactly the "per
+       document instead of per requirement" problem this function fixes).
+    2. The doc_type's single `source_masterlist_ids` entry, when present
+       (e.g. Form 1040, Payoff Statement) -- these doc_types have no
+       guidelines.md heading at all, just one masterlist condition that
+       covers every item, so every item gets the SAME citation.
+    3. "" when neither source exists (e.g. Title Invoice, Borrowers
+       Authorization) -- honest absence, not a fabricated citation.
+
+    Keyed by text (not position) since the same text is carried verbatim
+    from guideline_canonical_specs() all the way through
+    specifications/satisfied_specifications (this doc_type family
+    deliberately never gets LLM-reworded -- see this module's "Layer 5"
+    comment above), so a late-stage, source-of-truth lookup by text can
+    always recover the right per-item citation even after a spec has been
+    moved into satisfied_specifications by a completely different
+    function/module."""
+    lib = _load_guideline_specs()
+    out: dict[str, dict[str, str]] = {}
+    for doc_type, entry in lib.items():
+        masterlist_ids = entry.get("source_masterlist_ids")
+        doc_level_fallback = (
+            _masterlist_human_citation(masterlist_ids[0]["id"])
+            if masterlist_ids else ""
+        )
+        per_item: dict[str, str] = {}
+        for item in entry.get("items", []):
+            text = item.get("text")
+            if not text:
+                continue
+            heading = item.get("heading")
+            if heading:
+                per_item[text] = f"NQM Funding, LLC Underwriting Guidelines: {heading}"
+            else:
+                per_item[text] = doc_level_fallback
+        out[doc_type] = per_item
+    return out
+
+
+def _spec_guideline_lookup() -> dict[str, dict[str, str]]:
+    global _spec_guideline_lookup_cache
+    if _spec_guideline_lookup_cache is None:
+        _spec_guideline_lookup_cache = _build_spec_guideline_lookup()
+    return _spec_guideline_lookup_cache
+
+
+def guideline_canonical_specs(doc_type: str, flags: dict) -> list[dict] | None:
     """Return the deterministic, guideline-sourced specifications list for
     this canonical doc_type given the current scenario's flags, or None if
     this doc type isn't covered by the guideline-sourced library (caller
-    should leave `specifications` untouched in that case)."""
+    should leave `specifications` untouched in that case).
+
+    Each item is {"text": ..., "guideline_reference": ...} -- the per-
+    REQUIREMENT citation (e.g. "NQM Funding, LLC Underwriting Guidelines:
+    DISPUTED ACCOUNTS"), not one blanket citation listing every heading
+    the whole document_type touches. Added 9 Dec 2026 per user request:
+    "instead of the entire document it's the specifications of that
+    document ... we tag the specific header where that condition stemmed
+    from" -- previously `specifications` was a flat list[str] and the
+    citation lived separately on the document's own `guideline_reference`
+    field, aggregating ALL of the doc_type's headings regardless of which
+    one actually backed a given spec (see _build_spec_guideline_lookup)."""
     lib = _load_guideline_specs()
     entry = lib.get(doc_type)
     if not entry:
         return None
-    out: list[str] = []
+    lookup = _spec_guideline_lookup().get(doc_type, {})
+    out: list[dict] = []
     for item in entry.get("items", []):
         text = item.get("text")
         if not text:
             continue
         if _resolve_condition(item.get("condition"), flags):
-            out.append(text)
+            out.append({"text": text, "guideline_reference": lookup.get(text, "")})
     return out
 
 
@@ -2374,11 +3389,24 @@ def apply_guideline_canonicalization(
             # on file and nothing further needs verifying." A single
             # generic fallback item keeps that distinction visible instead
             # of silently emitting zero requirements.
-            specs = [
-                f"{(dr.get('document_type') or 'Document').strip()} must be present in the file "
-                "and consistent with the loan application"
-            ]
+            specs = [{
+                "text": (
+                    f"{(dr.get('document_type') or 'Document').strip()} must be "
+                    "present in the file and consistent with the loan application"
+                ),
+                "guideline_reference": "",
+            }]
         dr["specifications"] = specs
+        # NOTE: this used to also stamp a single, whole-document
+        # `guideline_reference` here (joining every heading this doc_type
+        # touches). That's now replaced by the per-item citations already
+        # embedded in `specs` above (see guideline_canonical_specs /
+        # _build_spec_guideline_lookup) -- removed 9 Dec 2026 per user
+        # request to tag "the specific header where that condition stemmed
+        # from" rather than the whole document. See
+        # tools.merger_tools.attach_per_spec_guideline_references, which
+        # finishes the job for document_requests NOT covered by this
+        # library (hardcoded masterlist-literal docs / pure LLM freeform).
         # Internal-only field (never reaches final output — see
         # tools/shared/normalize.py's _CANONICAL_FIELDS projection, which
         # intentionally doesn't preserve underscore-prefixed keys) carrying

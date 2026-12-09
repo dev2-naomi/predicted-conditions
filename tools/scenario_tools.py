@@ -23,7 +23,7 @@ from langgraph.types import Command
 from typing_extensions import Annotated
 
 from tools.shared.manifest_parser import parse_manifest_from_string
-from tools.shared.xml_parser import parse_mismo_xml, xml_to_loan_profile
+from tools.shared.xml_parser import build_loan_profile, parse_mismo_xml
 
 
 # ---------------------------------------------------------------------------
@@ -321,14 +321,29 @@ def parse_loan_file(
     state: Annotated[dict, InjectedState] = None,
 ) -> Command:
     """
-    Parse the MISMO XML loan file and produce a loan profile JSON.
-    The XML is dynamically parsed and converted into a structured profile
-    (same shape as sample_case.json) plus supplemental data (liabilities,
-    declarations, housing expenses, etc.) that the profile shape doesn't
-    accommodate.
+    Parse the loan file input(s) and produce a loan profile JSON.
+
+    Two input fields are supported (2026-12 input split — see
+    tools.shared.xml_parser.build_loan_profile for the full merge
+    contract):
+      - loan_file_xml: the formatted/flat loan-data JSON object (FICO, LTV,
+        CLTV, DTI/DSCR, loan amount, property value/type, occupancy,
+        purpose, channel, citizenship, state/county, loan type, Incomes
+        array). For backward compatibility, may also still be raw MISMO
+        XML text (auto-detected), for callers from before the split.
+      - mismo_xml: the real MISMO XML loan export, when available —
+        supplies borrower identity, liabilities, declarations, housing
+        expenses, owned properties, etc. that the flat JSON never carries.
+
+    When both are present, the canonical eligibility fields always come
+    from loan_file_xml; everything else (and all XML-only supplemental
+    data) comes from mismo_xml. Either field may be omitted.
     """
-    xml_content = (state or {}).get("loan_file_xml", "")
-    if not xml_content:
+    s = state or {}
+    loan_file_xml = s.get("loan_file_xml", "")
+    mismo_xml = s.get("mismo_xml", "")
+
+    if not loan_file_xml and not mismo_xml:
         return Command(update={
             "scenario_summary": {
                 "_loan_profile": {"metadata": {}},
@@ -336,13 +351,14 @@ def parse_loan_file(
                 "_parsed_xml": {},
             },
             "messages": [ToolMessage(
-                "No loan_file_xml provided. Continuing with empty XML profile; "
-                "data will be populated from eligibility JSON and/or manifest.",
+                "No loan_file_xml or mismo_xml provided. Continuing with "
+                "empty loan profile; data will be populated from "
+                "eligibility JSON and/or manifest.",
                 tool_call_id=tool_call_id,
             )],
         })
 
-    profile = xml_to_loan_profile(xml_content)
+    profile = build_loan_profile(loan_file_xml, mismo_xml)
 
     if "parse_error" in profile:
         return Command(update={
@@ -364,8 +380,19 @@ def parse_loan_file(
     borrower = meta.get("borrower", {})
     name = _build_borrower_name(borrower)
 
-    # Also store raw parsed XML for backward compatibility
-    parsed = parse_mismo_xml(xml_content)
+    # Also store the full raw MISMO extraction for backward compatibility /
+    # inspect_raw_xml_data — prefer the real XML (mismo_xml) when present,
+    # falling back to loan_file_xml for pre-split callers that still send
+    # raw XML there. Guard on isinstance(str): loan_file_xml is routinely a
+    # dict/flat-JSON-string now (not real XML), and parse_mismo_xml expects
+    # XML text — passing it a dict raises TypeError, not the ET.ParseError
+    # it already handles.
+    raw_xml_source = mismo_xml or loan_file_xml
+    parsed = (
+        parse_mismo_xml(raw_xml_source)
+        if isinstance(raw_xml_source, str) and raw_xml_source.strip()
+        else {}
+    )
 
     return Command(update={
         "scenario_summary": {
@@ -374,7 +401,7 @@ def parse_loan_file(
             "_parsed_xml": parsed,
         },
         "messages": [ToolMessage(
-            f"XML parsed and loan profile generated. Borrower: {name}. "
+            f"Loan file parsed and loan profile generated. Borrower: {name}. "
             f"Loan amount: {meta.get('loan_amount')}, LTV: {meta.get('ltv_pct')}, "
             f"Purpose: {meta.get('purpose')}, Occupancy: {meta.get('occupancy')}",
             tool_call_id=tool_call_id,
@@ -1196,6 +1223,14 @@ def build_scenario_summary(
     purchase_price = meta.get("purchase_price")
     if purchase_price is None:
         purchase_price = meta.get("property_value")
+    # Round-4 UAT (30 Nov 2026): the earnest money deposit amount, sourced
+    # from the loan file's PURCHASE_CREDIT section (see
+    # tools/shared/xml_parser.py's _extract_earnest_money) — lets EMD
+    # Check's "amount must match the earnest money deposit disclosed on
+    # the purchase contract" spec be checked against a real figure instead
+    # of trusting whichever document happened to get linked (see
+    # merger_tools.py's _apply_emd_amount_backstop).
+    earnest_money_amount = supplemental.get("earnest_money_amount")
     note_rate = loan_program.get("rate")
     ltv = meta.get("ltv_pct")
     cltv = meta.get("cltv_pct")
@@ -1252,11 +1287,16 @@ def build_scenario_summary(
             # at all (unknown, not "no").
             "special_flood_hazard": meta.get("special_flood_hazard"),
             "flood_insurance_required": meta.get("flood_insurance_required"),
+            # Round-4 UAT (30 Nov 2026) dig-more item 9 -- see
+            # tools/shared/xml_parser.py's xml_to_loan_profile for what's
+            # confirmed/unconfirmed about this field.
+            "is_new_construction": meta.get("is_new_construction"),
         },
         "numbers": {
             "loan_amount": loan_amount,
             "purchase_price": purchase_price,
             "appraised_value": appraised_value,
+            "earnest_money_amount": earnest_money_amount,
             "note_rate": note_rate,
             "LTV": ltv,
             "CLTV": cltv,
@@ -1352,6 +1392,15 @@ def build_scenario_summary(
                 summary["is_declining_market"] = extra["DecliningMarket"]
             if extra.get("CashOutAmount") is not None and summary.get("cash_out_amount") is None:
                 summary["cash_out_amount"] = extra["CashOutAmount"]
+            # Best-effort eligibility-engine fallback for the earnest money
+            # amount, same reasoning as CashOutAmount above — unconfirmed
+            # key name, no local fixture carries it, only used when the
+            # loan XML itself didn't already supply one.
+            if summary["numbers"].get("earnest_money_amount") is None:
+                for key in ("EarnestMoneyAmount", "EarnestMoney"):
+                    if extra.get(key) is not None:
+                        summary["numbers"]["earnest_money_amount"] = extra[key]
+                        break
 
     # Missing core variables — structured with why_it_matters and likely_document_or_source
     _REQUIRED_FIELDS: list[tuple[str, Any, str, str]] = [

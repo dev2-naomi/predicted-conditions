@@ -90,6 +90,22 @@ _DOCTYPE_EVIDENCE_ALIASES: dict[str, set[str]] = {
         "bank statement", "bank_statement",
         "investment account statement", "brokerage statement",
     },
+    # Round-4 UAT (30 Nov 2026, loan 3): "Proof Self Employment" (an
+    # LLM-originated condition name, not yet in any canonical dict) was
+    # "in the file, not linked" -- the report names its evidence as "a tax
+    # preparer's letter confirms self-employment since 2023, and a
+    # Secretary of State record shows the business active." The Secretary
+    # of State record's real Task Tile category is confirmed (not
+    # guessed) from the SAME loan's own correctly-linked "Business
+    # License" condition, whose detail line says the engine "linked the
+    # Secretary of State registration of the borrower's business, showing
+    # it active" -- i.e. that record's real category IS "Business
+    # License". The tax preparer's letter's own real category is not named
+    # in the report (unlike this one), so it is deliberately left
+    # unaliased here rather than guessed.
+    "proof self employment": {
+        "business license",
+    },
 }
 
 _DOCTYPE_ALIASES: dict[str, set[str]] = {
@@ -114,6 +130,17 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         # Confirmed against eligibility-engine repo source, not just the
         # payload output.
         "most recent asset statement for proof reserves",
+        # Round-4 UAT (30 Nov 2026, 4 of 4 loans): "Asset Statement
+        # Reserves" is a separate eligibility-sourced condition name for
+        # the exact same evidence as "Bank Statement" -- bank statements
+        # in the file were linking only to the "Bank Statement" condition,
+        # leaving "Asset Statement Reserves" open even though it's the
+        # identical requirement under a different display name. Folding
+        # it into this same canonical bucket both lets a submitted bank
+        # statement satisfy it AND lets the existing duplicate-canonical-
+        # type collapse (ticket 4274 AC7) merge the two into one request.
+        "asset statement reserves", "asset statement for reserves",
+        "proof of reserves",
         # Manifest category_id 827 ("Other Asset") -- brokerage/investment/
         # trust account statements that carry the same evidence shape as a
         # bank statement (institution, owner, account number, balance) but
@@ -123,6 +150,10 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         # present in the file but never matched Bank Statement/Asset
         # requests because "other asset" wasn't in this alias set.
         "other asset",
+        # Round-4 UAT: "Bank Statements 12" (loan 3) duplicated the linked
+        # "Bank Statement" condition -- same 19-statement bundle, a second
+        # LLM-phrased name with no alias entry to collapse it.
+        "bank statements 12",
     },
     # Generic eligibility-engine-flagged "Asset" document_type (distinct
     # from the mandatory-floor "Bank Statement" doc above) -- only genuinely
@@ -142,6 +173,10 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     },
     "government-issued photo id": {
         "drivers license", "passport", "photo id", "identification",
+        # Round-4 UAT (30 Nov 2026): "Valid Id" (loan 3) duplicated the
+        # linked "Government-Issued Photo ID" condition -- same ID
+        # document, different LLM-phrased name.
+        "valid id", "photo identification",
     },
     "irs 4506-c authorization": {
         "4506-c", "4506c", "irs form 4506-c", "tax transcript authorization",
@@ -265,6 +300,66 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "federal tax id number": {
         "ein letter", "ein confirmation", "federal tax id", "tax id number",
         "employer identification number",
+        # Round-4 UAT (30 Nov 2026) found "Ein" and "Federal EIN" as two
+        # SEPARATE conditions on the same loan (loans 3 and 4), both
+        # pointing at the same EIN letter -- bare "ein" and "federal ein"
+        # were never in this alias set, so an LLM module proposing
+        # document_type "Ein" or "Federal EIN" literally (rather than the
+        # canonical "Federal Tax ID Number") never collapsed into this
+        # bucket at merge time, producing a duplicate condition under a
+        # different name for the same document.
+        "ein", "federal ein",
+    },
+    # Round-4 UAT: "W2 2 Years" (loan 1) duplicated the linked "W2"
+    # condition -- same document, different LLM-phrased name, with no
+    # alias entry at all to collapse them at merge time.
+    "w2": {
+        "w2 2 years", "w-2 2 years", "w2s", "form w-2",
+    },
+    # Round-4 UAT: "Paystubs 30 Days" (loan 1) duplicated the linked
+    # "Paystub" condition -- same gap as "w2" above.
+    "paystub": {
+        "paystubs 30 days", "paystubs", "pay stubs", "pay stub",
+    },
+    # Round-4 UAT: "Itin Approval Letter" (loan 3) duplicated the linked
+    # "ITIN" condition -- same gap as "w2"/"paystub" above.
+    "itin": {
+        "itin approval letter", "itin letter", "cp-565", "cp565",
+    },
+    # Round-4 UAT: "Proof Ownership" (loan 3) duplicated the linked
+    # "Ownership Interest Certification" condition -- the tax preparer's
+    # letter/Statement of Information confirming 100% ownership is the
+    # SAME evidence either name would ask for.
+    "ownership interest certification": {
+        "proof ownership", "proof of ownership", "ownership certification",
+        # Round-5 UAT (2 Dec 2026, loan 3, LLC borrower): "a tax preparer's
+        # letter confirms 100% ownership, and the LLC's Statement of
+        # Information lists the borrower as manager" -- the report doesn't
+        # quote a literal Task Tile category name for this one (unlike the
+        # CA broker/property-tax/rental-agreement findings below), so these
+        # are best-effort plausible real-world labels for the two documents
+        # it names, not confirmed exact strings.
+        "statement of information", "llc statement of information",
+        "tax preparer letter", "tax preparer's letter",
+        # Checked against the real loan 3 manifest directly (2 Dec 2026):
+        # no category named anything like "proof of ownership"/"statement
+        # of information" exists there at all, but "CPA letter for Self
+        # Employment" does -- and data/guidelines.md's own ownership-
+        # verification text ("Ownership percentage must be documented via
+        # Licensed tax preparer, CPA letter, Operating Agreement, or
+        # equivalent") names a CPA letter as an explicitly acceptable
+        # source, matching the report's "a tax preparer's letter confirms
+        # 100% ownership" description closely enough to be worth aliasing.
+        "cpa letter for self employment",
+    },
+    # Round-5 UAT (2 Dec 2026, loans 3 and 4): confirmed real Task Tile
+    # category name ("the signed California mortgage brokerage agreement
+    # ... is in the file (Task Tile 'California Mortgage Broker
+    # Agreement')") -- this doc type is brand new (added round-4 UAT, 30
+    # Nov 2026, dig-more item 5) and had no alias entry at all yet, unlike
+    # every other title/compliance document.
+    "ca broker fee agreement": {
+        "california mortgage broker agreement",
     },
     "certificate of good standing": {
         "good standing certificate", "certificate of status",
@@ -339,20 +434,89 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "title company e&o insurance": {
         "e&o insurance", "errors and omissions insurance", "eo insurance",
         "title company e&o",
+        # Round-4 UAT (30 Nov 2026) confirmed the REAL Task Tile category
+        # name against actual UAT manifests (4 of 4 loans, "in the file,
+        # not linked"): "Insurance for E&O" (and its indexer-rendered
+        # variant "Insurance for Error and Omissions") -- category_id 1473
+        # in tools/shared/manifest_parser.py's CATEGORY_ID_TO_DOC_TYPE.
+        # None of the guessed aliases above matched it.
+        "insurance for e&o", "insurance for error and omissions",
     },
     "closing protection letter": {
         "cpl", "insured closing letter", "icl",
     },
     "property tax certificate": {
         "tax certificate", "property tax cert", "tax cert", "tax certification",
+        # Round-5 UAT (2 Dec 2026): confirmed real Task Tile category name
+        # ("the city property tax bills ... are in the file (Task Tile
+        # 'Property Tax')") -- none of the guessed aliases above matched
+        # the bare category name.
+        "property tax",
     },
     "appraisal delivery confirmation": {
         "appraisal delivery", "proof of appraisal delivery",
         "appraisal receipt confirmation", "evidence of appraisal delivery",
+        # Round-4 UAT (30 Nov 2026) confirmed the REAL Task Tile category
+        # name against actual UAT manifests (4 of 4 loans, "in the file,
+        # not linked"): "Certified Report Delivery Confirmation" --
+        # category_id 2142 in tools/shared/manifest_parser.py's
+        # CATEGORY_ID_TO_DOC_TYPE. None of the guessed aliases above
+        # matched it.
+        "certified report delivery confirmation",
+    },
+    # Round-4 UAT: this canonical type had NO alias entry at all (unlike
+    # every other title document). The real Task Tile category name for
+    # the Smart Fees title fee report is "Title Fee Sheet"/"Smart Fee"
+    # (the NQMF submission-requirements checklist's own names, see
+    # tools/shared/normalize.py's request-side alias of the same names) --
+    # confirmed "in the file, not linked" on 4 of 4 UAT loans, the single
+    # most repeated finding in the whole report.
+    "title invoice": {
+        "title fee sheet", "smart fee", "smartfee", "title fee",
     },
     "w-2 or 1099 tax transcripts": {
         "tax transcripts", "irs tax transcripts", "w2 transcripts",
         "1099 transcripts", "w-2 transcripts",
+        # Round-4 UAT (30 Nov 2026, loan 1): "the IRS wage and income
+        # transcripts for 2024 and 2025... are in the file" -- the IRS's
+        # own standard term for this exact document, not previously
+        # aliased.
+        "wage and income transcript", "wage and income transcripts",
+        "irs wage and income transcript",
+    },
+    # Round-4 UAT (30 Nov 2026): new universal housing-history document
+    # type (see tools/doc_rules.py's _current_residence_basis), hyphen/
+    # no-hyphen variants folded into one canonical bucket so matching
+    # doesn't silently split across "rent-free letter" vs "rent free
+    # letter" depending on which way a given caller spells it.
+    "rent-free letter": {
+        "rent free letter", "letter of rent free", "letter of rent-free",
+        "rent-free letter from property owner",
+    },
+    # Round-4 UAT (30 Nov 2026) dig-more item 8 -- no real Task Tile
+    # category name is confirmed for this doc type (the report's finding
+    # was that it's MISSING, not mislinked), so these are the plausible
+    # real-world name variants of the same NQMF-guideline-named form
+    # (data/conditions_masterlist.json's MC-0013 "Appraisal: 1007"),
+    # following the same "best-effort against plausible names" convention
+    # as the rest of this dict.
+    "fnma form 1007": {
+        "form 1007", "1007", "fnma 1007", "comparable rent schedule",
+        "single family comparable rent schedule", "fnma form 1025",
+        "form 1025",
+        # Round-5 UAT (2 Dec 2026): confirmed real Task Tile category name
+        # via a live local manifest ("1007 - Single Family Comparable Rent
+        # Schedule", category_id 957) -- the "NNN - " numeric prefix means
+        # none of the guessed aliases above ever matched it exactly.
+        "1007 - single family comparable rent schedule",
+        # Round-5 UAT: loans 2 and 4 each asked for the same 1007 rent
+        # schedule TWICE -- once as the new "FNMA Form 1007" floor above,
+        # once as an LLM-freeform "Rental Income" that survived
+        # normalize_document_type unchanged (no masterlist/alias match for
+        # that exact phrase). Aliased here so both collapse into one
+        # condition via _canonical_doc_type's merge-key dedup instead of
+        # duplicating.
+        "rental income",
     },
     "articles of organization": {
         "certificate of organization", "certificate of formation",
@@ -363,17 +527,52 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     "air certification": {
         "air cert", "appraiser independence certification",
     },
+    # Round-4 UAT (30 Nov 2026): new broker/TPO-disclosure conditions
+    # (tools/doc_rules.py's is_wholesale-gated block) -- real Task Tile
+    # category names, confirmed against tools/shared/manifest_parser.py's
+    # CATEGORY_ID_TO_DOC_TYPE (category_ids 984/1028/1118).
+    "loan estimate": {
+        "loan_estimate", "initial loan estimate", "initial le",
+        "locked loan estimate", "locked le", "le",
+    },
+    "acknowledgement of intent to proceed": {
+        "intent_to_proceed", "intent to proceed", "acknowledgement of intent",
+    },
+    "fraud report": {
+        "fraud_report", "fraud report (tpo)",
+    },
 }
 
 
 def _get_aliases(doc_type: str) -> set[str]:
-    """Return all names (including the original) that count as the same doc."""
+    """Return all names (including the original) that count as the same doc.
+
+    Round-4 UAT fix (30 Nov 2026): a document_request's `document_type`
+    field can survive merge/dedup as ANY one of a family's synonym
+    spellings ("Ein" or "Federal EIN", not necessarily the canonical
+    "Federal Tax Id Number" dict key) -- _merge_two/
+    _collapse_duplicate_canonical_types keep whichever raw name was
+    FIRST-seen, not a canonicalized form. Previously, looking this
+    function up by a non-canonical synonym key only ever returned that
+    one bare word -- the rest of the family's real-world aliases (e.g.
+    "ein letter", "employer identification number") were silently
+    unreachable unless the literal canonical dict key happened to be
+    what survived the merge. Now also resolves `doc_type` through
+    `_canonical_doc_type()` and unions in whatever that canonical key's
+    own alias set carries, so the full family of names is always
+    reachable regardless of which synonym happened to win.
+    """
     key = doc_type.strip().lower()
     aliases = {key, key.replace(" ", "_"), key.replace("_", " ")}
-    for alias_map in (_DOCTYPE_ALIASES, _DOCTYPE_BLANKET_ALIASES, _DOCTYPE_EVIDENCE_ALIASES):
-        for mapped in alias_map.get(key, set()):
-            m = mapped.strip().lower()
-            aliases.update({m, m.replace(" ", "_"), m.replace("_", " ")})
+    canon_key = _canonical_doc_type(doc_type)
+    lookup_keys = {key, canon_key} if canon_key else {key}
+    if canon_key and canon_key != key:
+        aliases.update({canon_key, canon_key.replace(" ", "_"), canon_key.replace("_", " ")})
+    for lookup_key in lookup_keys:
+        for alias_map in (_DOCTYPE_ALIASES, _DOCTYPE_BLANKET_ALIASES, _DOCTYPE_EVIDENCE_ALIASES):
+            for mapped in alias_map.get(lookup_key, set()):
+                m = mapped.strip().lower()
+                aliases.update({m, m.replace(" ", "_"), m.replace("_", " ")})
     return aliases
 
 
@@ -469,6 +668,11 @@ _CANONICAL_NAMES: dict[str, str] = {
     # already resolves to).
     "photo id": "government id",
     "identification": "government id",
+    # Round-4 UAT (30 Nov 2026): "Valid Id" (loan 3) duplicated the
+    # linked "Government-Issued Photo ID" condition -- same dead-end
+    # problem as "photo id"/"identification" above, same fix.
+    "valid id": "government id",
+    "photo identification": "government id",
     # 2026-10-13: canonical key flipped from singular to plural. Originally
     # both forms collapsed onto the singular "borrower authorization"
     # because, at the time, doc_rules.py's mandatory_docs() floor doc used
@@ -961,6 +1165,7 @@ def merge_document_requests(
         apply_deterministic_rules,
         apply_guideline_canonicalization,
         apply_other_doc_spec_canonicalization,
+        apply_presence_annotation,
     )
 
     scenario_summary = s.get("scenario_summary", {})
@@ -1003,6 +1208,16 @@ def merge_document_requests(
     # verify legibility/clarity/photo-identity from extracted data alone).
     stripped_quality_specs = _strip_image_quality_specs(merged)
 
+    # Stamp a `presence_requirement` field on every document explaining
+    # WHEN it's actually required (always / scenario-triggered /
+    # eligibility-engine-gated / income-profile-driven / no deterministic
+    # trigger at all). Runs over every document regardless of canonical-
+    # library coverage. Added 7 Dec 2026 per user request; moved off the
+    # shared guideline_reference field onto its own dedicated field 9 Dec
+    # 2026 once guideline_reference itself became per-specification (see
+    # attach_per_spec_guideline_references below).
+    presence_annotated_count = apply_presence_annotation(merged, canonical_fn=_canonical_doc_type)
+
     sources_summary = ", ".join(
         f"{k}: {v}" for k, v in source_counts.items() if v > 0
     )
@@ -1029,6 +1244,11 @@ def merge_document_requests(
         msg += (
             f" Stripped {stripped_quality_specs} image/scan/photo-quality "
             f"spec(s) (no automated way to verify legibility/clarity)."
+        )
+    if presence_annotated_count:
+        msg += (
+            f" Appended a presence/trigger clause to guideline_reference on "
+            f"{presence_annotated_count} document request(s)."
         )
     msg += f" Final set: {len(merged)} documents."
 
@@ -4062,6 +4282,303 @@ def _apply_addenda_presence_backstop(
         # fully hidden rather than left open with no evidence path.
 
 
+# ---------------------------------------------------------------------------
+# Deterministic EMD Check amount cross-check
+# ---------------------------------------------------------------------------
+#
+# Round-4 UAT (30 Nov 2026) found EMD Check's "amount must match the
+# earnest money deposit disclosed on the purchase contract" spec graded
+# wrong on both purchase loans in the report:
+#   - Loan 1 ($105,000 deposit): the engine linked a banking-app
+#     screenshot of RENT payments (from the housing-history folder) —
+#     0 of 4 characteristics met, and it was the wrong document to begin
+#     with. The real proof (4 monthly bank statements showing $106,000
+#     paid to the builder) was in the file, unlinked.
+#   - Loan 2 ($66,000 deposit): the engine marked this spec "2 of 2 met"
+#     — a genuine FALSE PASS — on an escrow-ledger email and a $30,000
+#     gift check, neither of which shows $66,000. The real proof (the
+#     seller's attorney's receipt letter, the $66,000 wire debit, and the
+#     title company's escrow letter) was in the file, unlinked.
+#
+# The engine already has the authoritative deposit figure from the loan
+# data (see tools/shared/xml_parser.py's _extract_earnest_money ->
+# scenario_tools.py's build_scenario_summary -> this module's
+# _build_reference_context, all wired through this same UAT fix) — these
+# two helpers use it to (1) prefer linking whichever EMD-category candidate
+# actually contains that figure over one that doesn't, and (2) grade the
+# amount-match spec itself deterministically rather than trusting the LLM's
+# read of whatever document happened to get linked.
+# ---------------------------------------------------------------------------
+
+_EMD_AMOUNT_TOLERANCE_PCT = 0.02  # 2% — covers e.g. loan 1's $106,000 of
+# bank-statement payments vs. a $105,000 contract deposit (0.95% apart).
+
+_EMD_AMOUNT_MATCH_SPEC_RE = re.compile(
+    r"amount\s+must\s+match.{0,80}(deposit|purchase contract)", re.IGNORECASE
+)
+
+
+def _coerce_amount(val: Any) -> float | None:
+    """Best-effort parse of *val* as a dollar figure — handles real
+    numbers and numeric strings (with "$"/"," stripped). Returns None for
+    anything else, including booleans (``isinstance(True, int)`` is True
+    in Python, which would otherwise silently coerce a flag to 1.0/0.0)."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().replace("$", "").replace(",", "")
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+    return None
+
+
+def _fields_contain_amount(value: Any, expected: float, _depth: int = 0) -> bool:
+    """Recursively scan *value* (typically a document's extracted_fields,
+    or any nested dict/list within it) for a numeric leaf within
+    _EMD_AMOUNT_TOLERANCE_PCT of *expected*.
+
+    No local fixture carries a real EMD-adjacent document's (escrow
+    letter, wire debit, bank statement line item) extracted_fields to
+    confirm which field name Tasktile actually uses for a dollar figure
+    on it, so this deliberately doesn't key off any specific field name —
+    it checks every numeric-looking leaf it can find, the same
+    "best-effort against plausible shapes" approach used elsewhere in this
+    file (e.g. _bank_statement_account_number). Depth-limited to avoid
+    pathological recursion on malformed data.
+    """
+    if _depth > 6:
+        return False
+    if isinstance(value, dict):
+        return any(_fields_contain_amount(v, expected, _depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_fields_contain_amount(v, expected, _depth + 1) for v in value)
+    amount = _coerce_amount(value)
+    if amount is None or amount <= 0:
+        return False
+    tolerance = max(expected * _EMD_AMOUNT_TOLERANCE_PCT, 1.0)
+    return abs(amount - expected) <= tolerance
+
+
+def _rerank_emd_matches_by_amount(
+    doc_type: str,
+    matches: list[dict],
+    loan_facts: dict,
+) -> list[dict]:
+    """When several documents matched EMD Check's own category/alias set,
+    prefer whichever one's own extracted_fields actually contains the
+    loan's known earnest money deposit amount, instead of leaving
+    whatever happened to match first (e.g. a same-category decoy like a
+    rent-payment screenshot — round-4 UAT loan 1) as the one shown linked.
+
+    Deliberately conservative: only reorders within the SAME set of
+    already-matched documents — never pulls in a document from a
+    different doc_type/category, and returns *matches* unchanged whenever
+    there's nothing to gain from reordering (fewer than 2 candidates, no
+    known deposit amount, none or all of them contain it).
+    """
+    if _canonical_doc_type(doc_type) != "emd check":
+        return matches
+    if len(matches) < 2:
+        return matches
+    expected = _coerce_amount(loan_facts.get("earnest_money_amount"))
+    if expected is None:
+        return matches
+    hits = [m for m in matches if _fields_contain_amount(m.get("extracted_fields") or {}, expected)]
+    if not hits or len(hits) == len(matches):
+        return matches
+    hit_ids = {id(m) for m in hits}
+    others = [m for m in matches if id(m) not in hit_ids]
+    return hits + others
+
+
+def _apply_emd_amount_backstop(
+    doc_type: str,
+    specifications: list[Any],
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+    loan_facts: dict,
+) -> None:
+    """Deterministically grade EMD Check's "amount must match the earnest
+    money deposit disclosed on the purchase contract" spec against
+    loan_facts["earnest_money_amount"] — see module comment above.
+
+    Unlike every other backstop in this module, this one can also REMOVE
+    an already-granted "satisfied" verdict, not just add one: when the
+    loan's deposit amount is known but that figure isn't found anywhere
+    in this request's matched/companion document content, any
+    LLM-granted "satisfied" verdict on this spec is reverted back to open
+    instead of left as a false pass (round-4 UAT loan 2's exact finding —
+    "2 of 2 met" on documents that don't show the deposit amount). This
+    is deliberately narrow: it only overrides a verdict for this one spec
+    family, and only when a real ground-truth number exists to check
+    against — never a general "don't trust the LLM" policy. When no
+    authoritative deposit amount is available at all, this function does
+    nothing and the spec is left to the LLM's best-effort read, exactly as
+    before this backstop existed. Mutates satisfied_specs in place.
+    """
+    if _canonical_doc_type(doc_type) != "emd check":
+        return
+    expected = _coerce_amount(loan_facts.get("earnest_money_amount"))
+    if expected is None:
+        return
+
+    matching_specs = [
+        spec for spec in specifications
+        if _EMD_AMOUNT_MATCH_SPEC_RE.search(_spec_text(spec))
+    ]
+    if not matching_specs:
+        return
+
+    found = any(_fields_contain_amount(fields, expected) for fields in all_fields)
+
+    for spec in matching_specs:
+        text = _spec_text(spec)
+        already = next((s for s in satisfied_specs if s.get("specification") == text), None)
+        if found:
+            if already is None:
+                satisfied_specs.append({
+                    "specification": text,
+                    "reason": (
+                        f"Confirmed deterministically — a submitted document's own "
+                        f"data contains ${expected:,.0f}, matching the earnest money "
+                        f"deposit amount on the loan file."
+                    ),
+                })
+        elif already is not None:
+            satisfied_specs.remove(already)
+
+
+# ---------------------------------------------------------------------------
+# Deterministic backstop for Form 1099-NEC's business-ownership eligibility
+# specs
+# ---------------------------------------------------------------------------
+#
+# Live e2e against the deployed EMD fix (30 Nov 2026, compiled_inputs/montes)
+# surfaced a second instance of the exact same self-contradiction pattern as
+# the EMD bug, this time on Form 1099-NEC: the LLM marked both of the
+# following specs "satisfied" while its OWN stated reason said the opposite
+# of "satisfied" —
+#   "1099 income documentation is limited to individual borrowers being
+#    paid via a 1099 who are not the business owner of the entity issuing
+#    the 1099"
+#   "Self-employed borrowers who are business owners paying their own
+#    earnings via a 1099 are not eligible to use this income documentation
+#    type"
+# — reasoning given: "...ownership of the issuing entity is a program-level
+# determination made upstream" / "...cannot be independently determined
+# from the form." Confirmed this IS independently determinable: the loan
+# file's CURRENT_INCOME_ITEM/EMPLOYER data already carries a per-source
+# EmploymentBorrowerSelfEmployedIndicator flag (see
+# tools/shared/xml_parser.py's _extract_income_sources(), wired into
+# loan_facts["income_sources_on_application"] by _build_reference_context
+# above), and montes' own loan file has self_employed=true for "Astrya
+# Global" — the exact same name as the 1099's own payer field (confirmed
+# against the real manifest: metadata.payer.name="ASTRYA GLOBAL",
+# category_id 2103). When the 1099's payer name matches a self-employed
+# income source by name, the borrower owns/self-employs through that same
+# entity, which is precisely the condition both specs above say makes this
+# income documentation type ineligible — so any "satisfied" verdict on them
+# is reverted, the same REMOVE-capable pattern as _apply_emd_amount_backstop
+# above. Deliberately narrow and one-directional: this never marks these
+# specs satisfied on its own (ownership can't be deterministically
+# CONFIRMED absent a match — only contradicted), and only reverts when a
+# same-name self-employed income source genuinely exists; everything else
+# (no name match, no self-employed income sources at all, payer name not
+# extracted) is left to the LLM's own read, exactly as before this backstop
+# existed.
+_1099_OWNERSHIP_SPEC_RE = re.compile(
+    r"business owner of the entity issuing the 1099|business owners paying their own earnings via a 1099",
+    re.IGNORECASE,
+)
+
+
+def _extract_1099_payer_name(fields: Any) -> str | None:
+    """Best-effort payer-name extraction from a Form 1099-NEC's extracted
+    fields. Confirmed shape (compiled_inputs/montes manifest.json, category_id
+    2103 "Form 1099-NEC"): metadata.payer.name = "ASTRYA GLOBAL" (nested
+    dict, preserved as-is by manifest_parser.py's _extract_entity_fields).
+    Also tries flatter payerName/payer_name variants in case a different
+    extraction run uses a different shape — same "best-effort against
+    plausible shapes" convention used elsewhere in this module (e.g.
+    _fields_contain_amount above)."""
+    if isinstance(fields, list):
+        for item in fields:
+            name = _extract_1099_payer_name(item)
+            if name:
+                return name
+        return None
+    if not isinstance(fields, dict):
+        return None
+    payer = fields.get("payer")
+    if isinstance(payer, dict):
+        name = payer.get("name") or payer.get("Name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    for key in ("payerName", "payer_name", "payer_name_text"):
+        val = fields.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _apply_1099_owner_backstop(
+    doc_type: str,
+    specifications: list[Any],
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+    loan_facts: dict,
+) -> None:
+    """Deterministically revert a false "satisfied" verdict on Form
+    1099-NEC's two business-ownership eligibility specs when the 1099's own
+    payer name matches a self-employed income source on the loan
+    application — see module comment above. Mutates satisfied_specs in
+    place. No-op (leaves the LLM's verdict untouched either way) whenever
+    there isn't a real name match to act on.
+    """
+    if _canonical_doc_type(doc_type) != "1099":
+        return
+
+    matching_specs = [
+        spec for spec in _as_list(specifications)
+        if _1099_OWNERSHIP_SPEC_RE.search(_spec_text(spec))
+    ]
+    if not matching_specs:
+        return
+
+    payer_name = None
+    for fields in all_fields:
+        payer_name = _extract_1099_payer_name(fields)
+        if payer_name:
+            break
+    if not payer_name:
+        return
+    payer_norm = _norm_text(payer_name)
+    if not payer_norm:
+        return
+
+    income_sources = loan_facts.get("income_sources_on_application") or []
+    self_employed_match = False
+    for src in income_sources:
+        if not isinstance(src, dict) or not src.get("self_employed"):
+            continue
+        employer = src.get("employer")
+        if isinstance(employer, str) and _norm_text(employer) == payer_norm:
+            self_employed_match = True
+            break
+    if not self_employed_match:
+        return
+
+    for spec in matching_specs:
+        text = _spec_text(spec)
+        already = next((s for s in satisfied_specs if s.get("specification") == text), None)
+        if already is not None:
+            satisfied_specs.remove(already)
+
+
 def _is_account_holder_name_spec(text: str) -> bool:
     """True for specs asking the statement to show the account in the
     borrower's own name/ownership (vs. the business's name), regardless of
@@ -4099,6 +4616,10 @@ def _build_reference_context(scenario_summary: dict, submitted_docs: list[dict])
         ("loan_amount", "loan_amount"),
         ("purchase_price", "purchase_price"),
         ("appraised_value", "appraised_value"),
+        # Round-4 UAT (30 Nov 2026): surfaced so EMD Check's amount-match
+        # spec can be cross-checked against a real figure — see
+        # _apply_emd_amount_backstop and _rerank_emd_matches_by_amount.
+        ("earnest_money_amount", "earnest_money_amount"),
         ("LTV", "ltv"),
         ("CLTV", "cltv"),
     ):
@@ -4562,6 +5083,8 @@ def run_satisfaction_pass(
     both parties are evaluated with identical satisfaction semantics against
     their own manifest.
     """
+    from tools.doc_rules import canonical_display_name
+
     # Authoritative cross-reference facts (borrower identity from the 1003 +
     # eligibility-locked loan facts) used to cross-check consistency specs
     # (name, address, loan amount, occupancy, ...) on other documents.
@@ -4575,6 +5098,13 @@ def run_satisfaction_pass(
         primary_matches, fallback_matches = _split_primary_fallback_docs(doc_type, submitted_docs)
         primary_matches = _filter_to_subject_property(primary_matches, doc_type, scenario_summary)
         fallback_matches = _filter_to_subject_property(fallback_matches, doc_type, scenario_summary)
+        # Round-4 UAT (30 Nov 2026): when multiple EMD-category candidates
+        # matched, prefer whichever one actually contains the loan's known
+        # deposit amount over a same-category decoy — see
+        # _rerank_emd_matches_by_amount's docstring.
+        primary_matches = _rerank_emd_matches_by_amount(
+            doc_type, primary_matches, reference_context.get("loan_facts", {}) or {},
+        )
         matches = primary_matches or fallback_matches
         # True when the ONLY thing standing in for this document_type is an
         # addendum/amendment/counter-offer (no genuine primary document was
@@ -4890,6 +5420,22 @@ def run_satisfaction_pass(
         _apply_addenda_presence_backstop(
             doc_type, dr.get("specifications", []), satisfied_specs, fallback_matches,
         )
+        # Deterministic backstop for EMD Check's "amount must match" spec
+        # — see _apply_emd_amount_backstop for why this needs to be able
+        # to both confirm AND revert a false-positive LLM verdict (ticket
+        # SBIQ-4276/4277, round-4 UAT false-pass finding).
+        _apply_emd_amount_backstop(
+            doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
+            reference_context.get("loan_facts", {}) or {},
+        )
+        # Deterministic backstop for Form 1099-NEC's business-ownership
+        # eligibility specs — see _apply_1099_owner_backstop for why this
+        # also needs REMOVE capability (same self-contradiction pattern as
+        # the EMD backstop above, found via live e2e against montes).
+        _apply_1099_owner_backstop(
+            doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
+            reference_context.get("loan_facts", {}) or {},
+        )
         # Deterministic backstop for the "account must be shown in the
         # borrower's own name" spec family (see BUSINESS-OWNERSHIP / CPA
         # LETTER guidance in _SATISFACTION_INSTRUCTIONS above). The LLM applies
@@ -4960,6 +5506,18 @@ def run_satisfaction_pass(
                 # status on finding every single one.
                 found_refs = [r for r in refs if r in cross_ref_found_types]
                 missing_refs = [r for r in refs if r not in cross_ref_found_types]
+                # Display names for `refs` -- using the SAME naming
+                # convention real document_requests use for their own
+                # `document_type` field (doc_rules.canonical_display_name,
+                # preserves acronyms like ITIN/UCDP/EMD rather than a naive
+                # .title() call), so a reader comparing this list against
+                # the document_type values elsewhere in the same run's
+                # output sees consistent names rather than the raw
+                # lowercase canonical keys data/canonical_doc_specs.json
+                # stores internally. Added 7 Dec 2026 per user request.
+                display_refs = [canonical_display_name(r) for r in refs]
+                display_found = [canonical_display_name(r) for r in found_refs]
+                display_missing = [canonical_display_name(r) for r in missing_refs]
                 if not found_refs:
                     # Ticket 4277 acceptance criterion: "Before closing with
                     # appraisal -> no check against the Note shows missing."
@@ -4975,7 +5533,7 @@ def run_satisfaction_pass(
                         status = "not_yet_available_pre_closing"
                         note = (
                             f"Cross-checks against "
-                            f"{' or '.join(r.title() for r in refs)} — this "
+                            f"{' or '.join(display_refs)} — this "
                             "document is only executed at closing and does "
                             "not exist yet on a file at this stage; this "
                             "check will become available once the loan "
@@ -4985,26 +5543,26 @@ def run_satisfaction_pass(
                         status = "missing_sibling_document"
                         note = (
                             f"Requires cross-checking against "
-                            f"{' or '.join(r.title() for r in refs)}, but no "
+                            f"{' or '.join(display_refs)}, but no "
                             "such document was found in this run's submitted "
                             "document set — cannot verify."
                         )
                 elif spec_text in satisfied_spec_texts:
                     status = "consistent"
-                    note = f"Verified consistent against {', '.join(r.title() for r in found_refs)}."
+                    note = f"Verified consistent against {', '.join(display_found)}."
                     if missing_refs:
-                        note += f" ({', '.join(r.title() for r in missing_refs)} not available this run.)"
+                        note += f" ({', '.join(display_missing)} not available this run.)"
                 else:
                     status = "needs_review"
                     note = (
-                        f"Cross-checked against {', '.join(r.title() for r in found_refs)}, "
+                        f"Cross-checked against {', '.join(display_found)}, "
                         "but consistency could not be automatically confirmed — review manually."
                     )
                     if missing_refs:
-                        note += f" ({', '.join(r.title() for r in missing_refs)} not available this run.)"
+                        note += f" ({', '.join(display_missing)} not available this run.)"
                 cross_document_checks.append({
                     "specification": spec_text,
-                    "cross_references": refs,
+                    "cross_references": display_refs,
                     "status": status,
                     "note": note,
                 })
@@ -5140,6 +5698,88 @@ def enrich_category_ids(
         dr["category_ids"] = merged_ids
 
 
+def attach_per_spec_guideline_references(docs: list[dict]) -> int:
+    """Convert every document_request's `specifications` and
+    `satisfied_specifications` entries into structured
+    {..., "guideline_reference": ...} dicts carrying a citation scoped to
+    that ONE requirement, then drop the old whole-document
+    `guideline_reference` field. Mutates in place. Returns the number of
+    documents touched.
+
+    Added 9 Dec 2026 per user request: "instead of the entire document
+    it's the specifications of that document ... we tag the specific
+    header where that condition stemmed from" -- previously one
+    `guideline_reference` string on the document aggregated EVERY
+    guidelines.md heading that doc_type's specs could ever come from (e.g.
+    Credit Report cited all 11 of its headings on every single spec,
+    whether that spec was about disputed accounts or tradelines).
+
+    Runs LATE (tools.merger_tools.generate_final_output, after
+    cross_check_satisfaction has already finished moving specs into
+    satisfied_specifications) so it sees the final shape of both lists
+    regardless of which upstream function/module produced them:
+
+    - For doc_types covered by data/canonical_doc_specs.json,
+      tools.doc_rules.guideline_canonical_specs() already embeds the
+      right per-item citation directly into `specifications` at
+      STEP_08-merge time -- those entries are left untouched here. But a
+      spec that has since been MOVED into satisfied_specifications only
+      carries {"specification", "reason", ...} (the functions that do
+      that move only ever copied the text, not the whole dict), so its
+      citation is recovered here via a text-keyed lookup
+      (tools.doc_rules._spec_guideline_lookup) against the same
+      canonical_doc_specs.json data -- safe because that family of
+      doc_types never gets its spec TEXT reworded between creation and
+      final output (see doc_rules.py's "Layer 5" module comment).
+    - For doc_types NOT covered by that library (e.g. the dozen
+      hardcoded data/conditions_masterlist.json-cited documents like
+      FNMA Form 1007 / Closing Protection Letter, or pure LLM-freeform
+      documents with no citation at all), every one of that document's
+      specs gets the SAME single citation the whole document already had
+      (whatever tools.doc_rules.conditional_docs() set at creation, or ""
+      if none) -- there's no finer-grained source to split it by, so
+      "repeat the one real citation on every spec" is the honest
+      per-user-request answer ("everywhere" scope) rather than leaving
+      those documents on the old whole-document field."""
+    from tools.doc_rules import _spec_guideline_lookup
+
+    lookup = _spec_guideline_lookup()
+    touched = 0
+    for dr in docs:
+        ct = _canonical_doc_type((dr.get("document_type") or "").strip().lower())
+        doc_lookup = lookup.get(ct, {})
+        doc_level_ref = (dr.pop("guideline_reference", "") or "").strip()
+
+        new_specs = []
+        for spec in dr.get("specifications") or []:
+            if isinstance(spec, dict) and "guideline_reference" in spec:
+                new_specs.append(spec)
+                continue
+            text = _spec_text(spec)
+            new_specs.append({
+                "text": text,
+                "guideline_reference": doc_lookup.get(text, doc_level_ref),
+            })
+        dr["specifications"] = new_specs
+
+        new_sat = []
+        for item in dr.get("satisfied_specifications") or []:
+            if isinstance(item, dict):
+                text = item.get("specification") or _spec_text(item)
+                ref = item.get("guideline_reference") or doc_lookup.get(text, doc_level_ref)
+                new_sat.append({**item, "specification": text, "guideline_reference": ref})
+            else:
+                text = _spec_text(item)
+                new_sat.append({
+                    "specification": text,
+                    "reason": "",
+                    "guideline_reference": doc_lookup.get(text, doc_level_ref),
+                })
+        dr["satisfied_specifications"] = new_sat
+        touched += 1
+    return touched
+
+
 @tool
 def generate_final_output(
     tool_call_id: Annotated[str, InjectedToolCallId] = "",
@@ -5169,6 +5809,14 @@ def generate_final_output(
     # fields that normalize_document_structure's field allow-list strips.
     # See assign_confidence_scores's docstring for the scoring rules.
     assign_confidence_scores(document_requests)
+
+    # Convert the whole-document `guideline_reference` into a per-
+    # REQUIREMENT citation on each specifications/satisfied_specifications
+    # entry (and drop the old field) -- must run before
+    # normalize_document_structure below so the new per-spec dicts aren't
+    # mistaken for the field's old flat-string default. See
+    # attach_per_spec_guideline_references' docstring.
+    attach_per_spec_guideline_references(document_requests)
 
     # Enforce consistent field schema on every document request
     document_requests = [normalize_document_structure(dr) for dr in document_requests]

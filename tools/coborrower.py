@@ -33,6 +33,7 @@ from typing import Any
 from tools.merger_tools import (
     assign_confidence_scores,
     assign_statuses,
+    attach_per_spec_guideline_references,
     enrich_category_ids,
     run_satisfaction_pass,
 )
@@ -95,21 +96,40 @@ def _rebuild_display(dr: dict, borrower_display: dict | None) -> dict:
         if isinstance(item, dict):
             text = item.get("specification", "")
             reason = (item.get("reason") or "").strip()
+            ref = (item.get("guideline_reference") or "").strip()
         else:
-            text, reason = str(item), ""
+            text, reason, ref = str(item), "", ""
         if not text:
             continue
         base = _aus_restyle_spec(text).rstrip(".")
-        styled_sats.append(f"{base} — {reason}" if reason
-                            else f"{base} — confirmed by submitted document.")
+        styled = (f"{base} — {reason}" if reason
+                  else f"{base} — confirmed by submitted document.")
+        if ref:
+            styled += f" (Source: {ref})"
+        styled_sats.append(styled)
     display["satisfied_requirements"] = styled_sats
 
     styled_reqs: list[str] = []
     for spec in dr.get("specifications") or []:
         text = _spec_text(spec)
+        ref = (spec.get("guideline_reference") or "").strip() if isinstance(spec, dict) else ""
         if text:
-            styled_reqs.append(_aus_restyle_spec(text))
+            styled = _aus_restyle_spec(text)
+            if ref:
+                styled = styled.rstrip(".") + f" (Source: {ref})."
+            styled_reqs.append(styled)
     display["documentation_requirements"] = styled_reqs
+
+    # Surface when this document is actually required (e.g. "only for
+    # wholesale/TPO transactions") as the FIRST entry of
+    # documentation_requirements -- same reasoning/placement as
+    # presentation_tools.style_document_requests, since the frontend
+    # only renders documentation_requirements, not a separate key.
+    presence = (dr.get("presence_requirement") or "").strip()
+    if presence and (not styled_reqs or styled_reqs[0] != presence):
+        display["documentation_requirements"] = [presence] + [
+            r for r in styled_reqs if r != presence
+        ]
 
     # Point back to the co-borrower manifest file(s) that satisfied this condition.
     display["document_ids"] = dr.get("document_ids") or []
@@ -183,6 +203,19 @@ def build_party_document_requests(
     # docstring.
     assign_confidence_scores(docs)
 
+    # Same per-requirement guideline-citation conversion
+    # generate_final_output runs for the (whole-manifest) borrower pass —
+    # must re-run here too since this party's specifications/
+    # satisfied_specifications were just independently re-split above
+    # against ONLY this party's own documents (_restore_full_specifications
+    # at the top of this function folds any already-satisfied spec back in
+    # as a bare string, losing whatever dict shape it had, so this can't
+    # just be inherited from canonical_docs). Safe to call even if
+    # generate_final_output already converted these same dicts upstream —
+    # see attach_per_spec_guideline_references' docstring for why it's a
+    # no-op on already-structured entries.
+    attach_per_spec_guideline_references(docs)
+
     # Map borrower final display blocks by their (renamed) document_type so we
     # can reuse styling.
     final_display_by_type: dict[str, dict] = {}
@@ -227,6 +260,21 @@ def _fold_party_into_display(dr: dict) -> None:
         dr["display"] = display
     display["party"] = dr.get("party", "borrower")
     display["document_ids"] = dr.get("document_ids") or []
+    # Same unconditional re-sync as above, for the same reason: on a run
+    # that ends at STEP_08 (no style_document_requests call), documentation_
+    # requirements never gets built at all, so presence_requirement would
+    # otherwise be lost entirely even though the root-level field is already
+    # populated. Fold it in as the first entry, same placement the normal
+    # styling paths use, rather than a separate display key.
+    presence = (dr.get("presence_requirement") or "").strip()
+    if presence:
+        doc_reqs = display.get("documentation_requirements")
+        if not isinstance(doc_reqs, list):
+            doc_reqs = []
+        if not doc_reqs or doc_reqs[0] != presence:
+            display["documentation_requirements"] = [presence] + [
+                r for r in doc_reqs if r != presence
+            ]
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +348,12 @@ def _elig_name(elig: dict, first_key: str, last_key: str) -> str | None:
 
 
 def _xml_borrower_names(state: dict) -> list[str]:
-    raw = state.get("loan_file_xml") or ""
+    # 2026-12 input split: mismo_xml is the dedicated real-MISMO-XML field
+    # now; loan_file_xml is routinely the flat/formatted JSON shape (which
+    # never carries borrower names) going forward. Still fall back to
+    # loan_file_xml for callers from before the split that may still send
+    # raw XML there.
+    raw = state.get("mismo_xml") or state.get("loan_file_xml") or ""
     if not isinstance(raw, str) or not raw.strip():
         return []
     try:

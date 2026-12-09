@@ -46,7 +46,13 @@ class GuidelineSection:
 #   SUBSECTION NAME ...           (sub-section, all-caps line)
 # We detect both patterns.
 
-_HEADING_BOLD = re.compile(r"^\*\*([A-Z][A-Z \-–/&',()0-9]+)\*\*")
+# Allows an optional trailing colon inside the bold markers (e.g.
+# "**ELIGIBLE TRADELINES:**") -- discovered 9 Dec 2026 while migrating to
+# the 11/10/2026 rev2 guidelines: both the old and new guidelines.md use
+# this colon style for a handful of headings (ELIGIBLE/INELIGIBLE
+# TRADELINES among them), which previously fell through to no match at
+# all since ':' wasn't in the character class.
+_HEADING_BOLD = re.compile(r"^\*\*([A-Z][A-Z :\-–/&',()0-9]+)\*\*")
 _HEADING_CAPS = re.compile(r"^([A-Z][A-Z \-–/&',()0-9]{4,})\s*\.{0,100}\s*\d*\s*$")
 _PAGE_LINE = re.compile(r"^Page\s+\*\*\d+\*\*\s+of\s+\*\*\d+\*\*")
 _GUIDELINE_FOOTER = re.compile(r"^NQM Funding, LLC Underwriting Guidelines")
@@ -90,7 +96,7 @@ class GuidelinesDocument:
             # Bold heading: **HEADING TEXT**
             m = _HEADING_BOLD.match(stripped)
             if m:
-                heading_text = m.group(1).strip().rstrip(".")
+                heading_text = m.group(1).strip().rstrip(".:").strip()
                 # Determine level: if the line starts with # or ## use that,
                 # otherwise treat bold as level 1
                 level = 1

@@ -16,11 +16,18 @@ Public API:
     contract as before, plus ``raw_xml``).
   - ``xml_to_loan_profile(xml_content)`` — returns a dict shaped like
     sample_case.json ``metadata`` with an ``_xml_supplemental`` key for
-    data that doesn't fit the profile shape.
+    data that doesn't fit the profile shape. Single-input entry point —
+    see ``build_loan_profile`` for the two-input (``loan_file_xml`` +
+    ``mismo_xml``) combiner used by callers that may receive both.
+  - ``build_loan_profile(loan_file_xml, mismo_xml)`` — 2026-12 input-split
+    entry point. Combines the formatted/flat loan-data JSON
+    (``loan_file_xml``) with the real MISMO XML export (``mismo_xml``)
+    when both are supplied. See its docstring for the merge contract.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -607,6 +614,54 @@ def _extract_assets(sections: Dict[str, Any]) -> List[Dict]:
     return assets
 
 
+# Round-4 UAT (30 Nov 2026): the earnest money deposit amount the engine
+# needs to cross-check EMD Check's "amount must match the earnest money
+# deposit disclosed on the purchase contract" spec (see merger_tools.py's
+# _apply_emd_amount_backstop) was never parsed from the loan file at all —
+# both purchase loans in the report had the figure in their loan data
+# ($105,000 / $66,000) but nothing downstream could read it. MISMO v3.4
+# carries this as a PURCHASE_CREDIT entry (PURCHASE_CREDIT is already a
+# _REPEATING_CONTAINER above, just never consumed).
+#
+# Confirmed against a real producer export (compiled_inputs/montes/
+# loan.xml, a genuine Purchase loan with "EMD Docs" on file): its single
+# PURCHASE_CREDIT entry carries PurchaseCreditAmount=5000.00 but NO
+# PurchaseCreditType tag at all -- only PurchaseCreditSourceType=
+# "BorrowerPaidOutsideClosing" (a standard MISMO enum value describing
+# funds the borrower paid before/outside the closing transaction, which is
+# exactly how earnest money is paid). So two lookup strategies, in order:
+#   1. PurchaseCreditType containing "earnest" (the textbook MISMO v3.4
+#      enum value) -- preferred whenever present.
+#   2. Fallback for files like montes' that never populate
+#      PurchaseCreditType at all: when there's exactly ONE PURCHASE_CREDIT
+#      entry on the file and it's not explicitly tagged as some OTHER kind
+#      of credit (seller concession, lender/employer paid, financed MI),
+#      treat it as the earnest money deposit -- the only unambiguous
+#      "purchase credit" case. Multiple untyped entries are left
+#      unresolved (returns None) rather than guessing which one is EMD.
+def _extract_earnest_money(sections: Dict[str, Any]) -> Optional[float]:
+    raw = sections.get("PURCHASE_CREDIT", [])
+    if not isinstance(raw, list) or not raw:
+        return None
+    for item in raw:
+        credit_type = (item.get("PurchaseCreditType") or "").strip().lower()
+        if "earnest" in credit_type:
+            amount = _safe_float(item.get("PurchaseCreditAmount"))
+            if amount is not None:
+                return amount
+    if len(raw) == 1:
+        item = raw[0]
+        credit_type = (item.get("PurchaseCreditType") or "").strip().lower()
+        source_type = (item.get("PurchaseCreditSourceType") or "").strip().lower()
+        non_emd_markers = (
+            "seller", "concession", "lender", "employer", "realestateagent",
+            "builder", "relocation", "other",
+        )
+        if not credit_type and not any(m in source_type for m in non_emd_markers):
+            return _safe_float(item.get("PurchaseCreditAmount"))
+    return None
+
+
 def _extract_declarations(sections: Dict[str, Any]) -> Dict[str, Optional[bool]]:
     decl_section = sections.get("DECLARATION_DETAIL", {})
     if isinstance(decl_section, list):
@@ -955,6 +1010,12 @@ def _flat_loan_json_to_profile(data: Dict[str, Any]) -> Dict[str, Any]:
             "balloon": None, "lien_priority": None,
         },
         "cash_out_amount": None,
+        # Best-effort guess at this flat shape's key name for the earnest
+        # money deposit amount — no sample flat loan JSON seen carries this
+        # field, so both plausible names are tried; falls back to None
+        # (same as every other field this flat shape can't supply) rather
+        # than guessing a wrong default.
+        "earnest_money_amount": data.get("EarnestMoney") or data.get("EarnestMoneyAmount"),
         "total_monthly_income": None,
         "total_monthly_liabilities": None,
         "proposed_housing_expense": None,
@@ -1044,6 +1105,7 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
     units = _resolve_float(sections, "units")
     appraised_value = _resolve_float(sections, "appraised_value")
     purchase_price = _resolve_float(sections, "purchase_price")
+    earnest_money_amount = _extract_earnest_money(sections)
     citizenship = _resolve_str(sections, "citizenship")
     military = _resolve_bool(sections, "military")
     total_monthly_income = _resolve_float(sections, "total_monthly_income")
@@ -1054,6 +1116,21 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
 
     special_flood_hazard = _resolve_bool(sections, "special_flood_hazard")
     flood_insurance_required = _resolve_bool(sections, "flood_insurance_required")
+
+    # Round-4 UAT (30 Nov 2026) dig-more item 9 (Certificate of
+    # Occupancy / Tax Estimate for new construction): these two resolver
+    # keys (CONSTRUCTION_LOAN_INDICATOR / ConstructionMethodType) already
+    # existed in the registry but were never actually called here -- dead
+    # code, confirmed via a real 4-fixture check that every one of them
+    # resolves to ConstructionMethodType="SiteBuilt" / ConstructionLoanIndicator
+    # =false (i.e. the field names/values are real and well-formed MISMO,
+    # just never wired into the result dict). No local fixture has an
+    # actual new-construction loan, so the "is new construction" heuristic
+    # below is grounded in confirmed real field names/values but NOT
+    # live-verified against a true-positive sample -- see
+    # doc_rules.py's is_new_construction flag for how it's consumed.
+    construction_loan_indicator = _resolve_bool(sections, "construction_loan")
+    construction_method = _resolve_str(sections, "construction_method")
 
     pud = _resolve_bool(sections, "pud_indicator")
     in_project = _resolve_bool(sections, "in_project_indicator")
@@ -1124,8 +1201,11 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
         "year_built": year_built,
         "appraised_value": appraised_value,
         "purchase_price": purchase_price,
+        "earnest_money_amount": earnest_money_amount,
         "special_flood_hazard": special_flood_hazard,
         "flood_insurance_required": flood_insurance_required,
+        "construction_loan_indicator": construction_loan_indicator,
+        "construction_method": construction_method,
         "lien_priority": lien_priority,
         "fico": fico,
         "ltv": ltv,
@@ -1231,6 +1311,31 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
         "fico": parsed.get("fico"),
         "itin": None,
         "state": parsed.get("property_state"),
+        # Round-4 UAT (30 Nov 2026) dig-more item 9 -- see the module
+        # comment above parse_mismo_xml's own construction_loan_indicator/
+        # construction_method resolution for what is and isn't confirmed
+        # here. True whenever the MISMO construction-loan indicator is
+        # explicitly set, OR the construction method is a real,
+        # non-"SiteBuilt" value (new construction, manufactured, etc.) --
+        # None (unknown) when the loan carries no construction section at
+        # all, same "unknown stays unknown" convention as
+        # flood_insurance_required above.
+        "is_new_construction": (
+            True if parsed.get("construction_loan_indicator") is True
+            else (
+                True if (
+                    parsed.get("construction_method")
+                    and parsed.get("construction_method") != "SiteBuilt"
+                )
+                else (
+                    False if (
+                        parsed.get("construction_loan_indicator") is False
+                        or parsed.get("construction_method") == "SiteBuilt"
+                    )
+                    else None
+                )
+            )
+        ),
         "units": int(parsed["units"]) if parsed.get("units") else 0,
         "county": parsed.get("property_county"),
         "escrow": None,
@@ -1319,6 +1424,7 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
             "lien_priority": parsed.get("lien_priority"),
         },
         "cash_out_amount": parsed.get("cash_out_amount"),
+        "earnest_money_amount": parsed.get("earnest_money_amount"),
         "total_monthly_income": parsed.get("total_monthly_income"),
         "total_monthly_liabilities": parsed.get("total_monthly_liabilities"),
         "proposed_housing_expense": parsed.get("proposed_housing_expense"),
@@ -1344,3 +1450,81 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
         "updated_at": None,
         "deleted_at": None,
     }
+
+
+# ---------------------------------------------------------------------------
+# build_loan_profile — 2026-12 two-input combiner
+# ---------------------------------------------------------------------------
+# Design change: ``loan_file_xml`` and the real MISMO XML export used to be
+# ONE EITHER/OR field (auto-detected as flat loan-data JSON or real XML
+# text -- see ``_try_parse_flat_loan_json`` above). Callers now send BOTH,
+# as two separate fields:
+#   - ``loan_file_xml``  -> the formatted/flat loan-data JSON object (the
+#     ~16 canonical eligibility fields: FICO, LTV, CLTV, DTI/DSCR, loan
+#     amount, property value/type, occupancy, purpose, channel,
+#     citizenship, state/county, loan type, and the "Incomes" array).
+#   - ``mismo_xml``       -> the real MISMO XML loan export -- richer
+#     borrower identity, liabilities, declarations, owned properties,
+#     housing expenses, etc. that the flat JSON shape never carries.
+#
+# Merge rule when both are present: the canonical fields above ALWAYS come
+# from loan_file_xml's JSON value when it supplies one -- real MISMO XML
+# essentially never carries FicoScore/IncomeDocType/Channel/BorrowerType/
+# DSCR, and even for the fields it occasionally does carry (LTV, CLTV,
+# PropertyType, Occupancy, ...), the flat JSON is the deliberately-curated
+# value the caller wants used. Everything else (metadata fields the flat
+# JSON shape never populates, plus the entire ``_xml_supplemental`` block)
+# comes from mismo_xml, since the flat JSON shape is a strict subset and
+# always leaves those at None/empty.
+#
+# Backward compatibility: ``loan_file_xml`` alone still auto-detects flat
+# JSON vs. real XML exactly as before (pre-split callers that only ever
+# sent one field, with real XML text, keep working unchanged). ``mismo_xml``
+# alone (no loan_file_xml) is treated as an XML-only input, equivalent to
+# the old real-XML-in-loan_file_xml case.
+_FLAT_JSON_CANONICAL_METADATA_KEYS = frozenset(_FLAT_JSON_FIELD_MAP.values())
+
+
+def build_loan_profile(loan_file_xml: Any = "", mismo_xml: Any = "") -> Dict[str, Any]:
+    """Combine ``loan_file_xml`` (formatted JSON) and ``mismo_xml`` (real
+    MISMO XML) into a single profile dict. See the module comment just
+    above this function for the full merge contract.
+
+    Behaves exactly like ``xml_to_loan_profile(loan_file_xml)`` when
+    ``mismo_xml`` is empty/absent, and exactly like
+    ``xml_to_loan_profile(mismo_xml)`` when ``loan_file_xml`` is
+    empty/absent -- i.e. a strict superset of the pre-split single-field
+    behavior.
+    """
+    json_profile = xml_to_loan_profile(loan_file_xml) if loan_file_xml else None
+    xml_profile = xml_to_loan_profile(mismo_xml) if mismo_xml else None
+
+    # A parse error on one side shouldn't sink an otherwise-good input on
+    # the other side -- only surface a parse_error if the side we'd
+    # otherwise fall back to is itself absent or also broken.
+    if json_profile is not None and "parse_error" in json_profile:
+        if xml_profile is None or "parse_error" in xml_profile:
+            return json_profile
+        json_profile = None
+    if xml_profile is not None and "parse_error" in xml_profile:
+        xml_profile = None
+
+    if json_profile is not None and xml_profile is None:
+        return json_profile
+    if xml_profile is not None and json_profile is None:
+        return xml_profile
+    if json_profile is None and xml_profile is None:
+        # Neither field was provided at all -- preserve the old "empty
+        # string -> parse_error" behavior callers may rely on.
+        return xml_to_loan_profile(loan_file_xml or mismo_xml or "")
+
+    # Both present and both parsed cleanly -- merge, XML as the richer
+    # base, JSON's canonical fields overriding on top.
+    merged = copy.deepcopy(xml_profile)
+    merged_meta = merged.setdefault("metadata", {})
+    json_meta = json_profile.get("metadata", {})
+    for key in _FLAT_JSON_CANONICAL_METADATA_KEYS:
+        val = json_meta.get(key)
+        if val is not None:
+            merged_meta[key] = val
+    return merged

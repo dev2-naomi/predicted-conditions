@@ -142,18 +142,19 @@ Body fields, per `api/platform/models.py::RunCreate`:
 | Field | Type | Notes |
 |---|---|---|
 | `assistant_id` | `str` | Required. Always `"predicted-conditions"`. |
-| `input` | `dict` | The three raw inputs (see below). |
+| `input` | `dict` | The raw loan-file/manifest/eligibility inputs (see below). |
 | `config` | `dict \| null` | Optional, e.g. `{"recursion_limit": 250}`. |
 | `stream_mode` | `str \| list[str] \| null` | Unused for the non-streaming create endpoint. |
 
-`input` is the same three-field payload every run script in this repo sends
+`input` is the same payload shape every run script in this repo sends
 (see `test_cloud.py`):
 
 ```json
 {
   "assistant_id": "predicted-conditions",
   "input": {
-    "loan_file_xml": "<raw XML string>",
+    "loan_file_xml": "<formatted/flat loan-data JSON string>",
+    "mismo_xml": "<raw MISMO XML string>",
     "manifest_json": "<raw JSON string>",
     "eligibility_json": "<raw JSON string>",
     "current_program": "DSCR Supreme"
@@ -161,6 +162,23 @@ Body fields, per `api/platform/models.py::RunCreate`:
   "config": { "recursion_limit": 250 }
 }
 ```
+
+**2026-12 input split — `loan_file_xml` + `mismo_xml`:** these used to be
+one either/or field (auto-detected as the flat loan-data JSON shape or real
+MISMO XML text). Callers now send both, as two separate fields:
+
+| Field | Contents |
+|---|---|
+| `loan_file_xml` | The formatted/flat loan-data JSON object — FICO, LTV, CLTV, DTI/DSCR, loan amount, property value/type, occupancy, purpose, channel, citizenship, state/county, loan type, and the `Incomes` array. |
+| `mismo_xml` | The real MISMO XML loan export, when available — richer borrower identity, liabilities, declarations, owned properties, housing expenses, etc. that the flat JSON shape never carries. |
+
+When both are present, the canonical eligibility fields above always come
+from `loan_file_xml`; everything else (and all XML-only supplemental data)
+comes from `mismo_xml`. See
+`tools/shared/xml_parser.py::build_loan_profile` for the full merge
+contract. Either field may be omitted — `loan_file_xml` alone still
+auto-detects real XML text for backward compatibility with callers from
+before this split, and `mismo_xml` alone is treated as an XML-only input.
 
 `current_program` is **optional** — a plain string naming the loan's
 current, already-assigned program (e.g. from the LOS). When supplied, it is

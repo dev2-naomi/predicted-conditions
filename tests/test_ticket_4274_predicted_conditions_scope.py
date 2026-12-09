@@ -249,17 +249,20 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
         )
         assert flags["has_appraisal_rent_schedule"] is True
         docs = _floor_and_conditional(flags)
-        # Confirm the DSCR injection really did add these two first, so
-        # the test actually exercises suppression rather than their
-        # simply never having been added.
+        # Confirm the DSCR injection really did add this first, so the
+        # test actually exercises suppression rather than it simply never
+        # having been added. "Rental Income Calculations Worksheet" is no
+        # longer injected at all for DSCR loans (round-4/round-5 UAT, 30
+        # Nov + 2 Dec 2026: confirmed repeat over-ask on a real DSCR loan
+        # in both rounds -- the DSCR ratio calc is underwriting's own
+        # internal work product, not a borrower-submitted document) --
+        # see TestAC4's other tests below for that part of this class.
         assert "Rental Agreement" in _types(docs)
-        assert "Rental Income Calculations Worksheet" in _types(docs)
+        assert "Rental Income Calculations Worksheet" not in _types(docs)
         out, removed = apply_negative_gates(docs, flags)
         out_types = _types(out)
         assert "Rental Agreement" not in out_types
-        assert "Rental Income Calculations Worksheet" not in out_types
         assert "Rental Agreement" in removed
-        assert "Rental Income Calculations Worksheet" in removed
 
     def test_free_text_1007_mention_also_detected(self):
         flags = _flags(
@@ -278,9 +281,12 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
 
     def test_no_rent_schedule_evidence_does_not_suppress(self):
         """Negative control: without any appraisal rent-schedule
-        evidence, both docs stay (we don't over-suppress on absence of
-        data -- same principle as every other best-effort flag in this
-        module)."""
+        evidence, Rental Agreement stays (we don't over-suppress on
+        absence of data -- same principle as every other best-effort flag
+        in this module). Rental Income Calculations Worksheet is never
+        injected for DSCR loans regardless (see round-4/round-5 UAT
+        comment above), so it's absent either way -- not a suppression
+        outcome being tested here."""
         flags = _flags(
             purpose="Purchase",
             occupancy="Investment",
@@ -293,7 +299,7 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
         out, _ = apply_negative_gates(docs, flags)
         out_types = _types(out)
         assert "Rental Agreement" in out_types
-        assert "Rental Income Calculations Worksheet" in out_types
+        assert "Rental Income Calculations Worksheet" not in out_types
 
     def test_refinance_with_rent_schedule_is_not_suppressed(self):
         """The ticket specifically says "on a purchase" -- a refinance
