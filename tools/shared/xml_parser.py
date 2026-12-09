@@ -819,6 +819,21 @@ _FLAT_JSON_FIELD_MAP: Dict[str, str] = {
     "State": "state",
     "County": "county",
     "LoanType": "loan_type",
+    # Added 9 Dec 2026 (round-6 UAT, SBIQ-4275 investigation): this flat
+    # shape DOES carry the subject property's street address under
+    # "PropertyAddress" (confirmed on all 4 round5_loan1-4 UAT fixtures,
+    # e.g. "1321 ASTER DR") -- it was never mapped here, so every loan
+    # using this input shape got "property_address": None regardless, which
+    # scenario_tools.py's build_scenario_summary then defaulted to the
+    # literal string "unknown". That sentinel, in turn, silently broke
+    # merger_tools.py's property-scoping filter (_filter_to_subject_property/
+    # _is_subject_property_doc): "unknown" was treated as a real, comparable
+    # address instead of "no address known", so a Rental Agreement/Property
+    # Tax/Hazard Insurance/Flood Hazard Determination document correctly
+    # matching the real subject property got wrongly excluded (its real
+    # address never equals the literal word "unknown"). Root cause of Loan
+    # 4's "Current Lease Agreement" never linking its in-file lease.
+    "PropertyAddress": "property_address",
 }
 
 # Minimum number of recognized keys required before we treat a JSON blob as
@@ -921,10 +936,12 @@ def _flat_loan_json_to_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     """Builds a profile dict in the SAME shape ``xml_to_loan_profile``
     normally produces from real MISMO XML, but sourced directly from a flat
     loan-data JSON object. Fields with no equivalent in this flat shape
-    (borrower name, property address, liabilities, declarations, etc.) are
-    left at the same None/empty defaults the real MISMO-XML path uses when
-    that data is genuinely absent from the XML -- i.e. this is a strict
-    subset of what real XML can supply, never a richer/different shape."""
+    (borrower name, liabilities, declarations, etc.) are left at the same
+    None/empty defaults the real MISMO-XML path uses when that data is
+    genuinely absent from the XML -- i.e. this is a strict subset of what
+    real XML can supply, never a richer/different shape. Property address
+    IS available in this shape (see "PropertyAddress" in
+    _FLAT_JSON_FIELD_MAP) and is mapped below."""
     incomes = data.get("Incomes")
     primary_income = _primary_borrower_income(incomes)
 
@@ -974,7 +991,7 @@ def _flat_loan_json_to_profile(data: Dict[str, Any]) -> Dict[str, Any]:
         "purchase_price": None,
         "rural_property": None,
         "months_reserves": data.get("ReservesMonths"),
-        "property_address": None,
+        "property_address": data.get("PropertyAddress"),
         "secondary_income": None,
         "first_lien_amount": None,
         "prepayment_penalty": None,

@@ -1938,7 +1938,19 @@ _RENT_SCHEDULE_SUPPRESSED = {
 # requirements timing (does the title company's invoice legitimately not
 # exist until near/at closing on every program, or only on some?) before
 # treating this as fully settled.
-_TITLE_INVOICE_EVIDENCE_TOKENS = ("title invoice", "title fee sheet", "smart fee")
+_TITLE_INVOICE_EVIDENCE_TOKENS = (
+    "title invoice", "title fee sheet", "smart fee",
+    # Round-6 UAT (7 Dec 2026): "smart fee"/"smart fees" (with a space)
+    # never matched real Task Tile data -- 3 of the 4 UAT loans' manifests
+    # carry this exact SmartFees document under the single-word category
+    # name "SmartFees" (confirmed via each loan's manifest.json), so the
+    # substring check silently missed it on every loan except the one
+    # (loan 2) that happened to also carry a separately-named "Title
+    # Invoice" category. Reported as SBIQ-3967: "Title Fee Sheet or Smart
+    # Fee" not asked on loans 1, 3, 4 even though the report is in every
+    # file and the loan's own Submission Requirements list marks it done.
+    "smartfees",
+)
 
 
 def _has_title_invoice_evidence(ss: dict) -> bool:
