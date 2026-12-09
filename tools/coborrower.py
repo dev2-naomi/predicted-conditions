@@ -120,13 +120,19 @@ def _rebuild_display(dr: dict, borrower_display: dict | None) -> dict:
             styled_reqs.append(styled)
     display["documentation_requirements"] = styled_reqs
 
+    # Surface when this document is actually required (e.g. "only for
+    # wholesale/TPO transactions") as the FIRST entry of
+    # documentation_requirements -- same reasoning/placement as
+    # presentation_tools.style_document_requests, since the frontend
+    # only renders documentation_requirements, not a separate key.
+    presence = (dr.get("presence_requirement") or "").strip()
+    if presence and (not styled_reqs or styled_reqs[0] != presence):
+        display["documentation_requirements"] = [presence] + [
+            r for r in styled_reqs if r != presence
+        ]
+
     # Point back to the co-borrower manifest file(s) that satisfied this condition.
     display["document_ids"] = dr.get("document_ids") or []
-
-    # Same reasoning as presentation_tools.style_document_requests — the
-    # frontend renders only `display`, so presence_requirement must be
-    # copied in here too, not left only on the root-level dr.
-    display["presence_requirement"] = dr.get("presence_requirement") or ""
 
     return display
 
@@ -255,11 +261,20 @@ def _fold_party_into_display(dr: dict) -> None:
     display["party"] = dr.get("party", "borrower")
     display["document_ids"] = dr.get("document_ids") or []
     # Same unconditional re-sync as above, for the same reason: on a run
-    # that ends at STEP_08 (no style_document_requests call), display would
-    # otherwise never get presence_requirement even though the root-level
-    # field is already populated.
-    if not display.get("presence_requirement"):
-        display["presence_requirement"] = dr.get("presence_requirement") or ""
+    # that ends at STEP_08 (no style_document_requests call), documentation_
+    # requirements never gets built at all, so presence_requirement would
+    # otherwise be lost entirely even though the root-level field is already
+    # populated. Fold it in as the first entry, same placement the normal
+    # styling paths use, rather than a separate display key.
+    presence = (dr.get("presence_requirement") or "").strip()
+    if presence:
+        doc_reqs = display.get("documentation_requirements")
+        if not isinstance(doc_reqs, list):
+            doc_reqs = []
+        if not doc_reqs or doc_reqs[0] != presence:
+            display["documentation_requirements"] = [presence] + [
+                r for r in doc_reqs if r != presence
+            ]
 
 
 # ---------------------------------------------------------------------------

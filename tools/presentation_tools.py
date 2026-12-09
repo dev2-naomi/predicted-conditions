@@ -163,8 +163,10 @@ def style_document_requests(
             - document_type: str matching an existing document_request
             - display: dict with document_heading, documentation_requirements,
               reason_for_requirement, review_notes, satisfied_requirements
-              (document_ids and presence_requirement are stamped in
-              automatically after merging -- don't bother generating them)
+              (document_ids is stamped in automatically after merging, and
+              a presence_requirement sentence is auto-prepended as the first
+              entry of documentation_requirements -- don't bother generating
+              either of those yourself)
     """
     s = state or {}
     final_output: dict = dict(s.get("final_output") or {})
@@ -227,13 +229,6 @@ def style_document_requests(
         # condition so the frontend can deep-link to the exact uploaded file. ---
         display["document_ids"] = dr.get("document_ids") or []
 
-        # --- Surface when this document is actually required (e.g. "only
-        # for wholesale/TPO transactions") -- see tools.doc_rules.
-        # presence_requirement(). Previously only lived on the root-level
-        # dr["presence_requirement"], which the frontend never reads since
-        # it renders exclusively from `display` (added 9 Dec 2026). ---
-        display["presence_requirement"] = dr.get("presence_requirement") or ""
-
         # --- Authoritative split: derive the two requirement lists directly
         # from the raw specifications / satisfied_specifications produced by
         # cross_check_satisfaction. This is the single source of truth for
@@ -290,6 +285,23 @@ def style_document_requests(
                         styled = styled.rstrip(".") + f" (Source: {ref})."
                     styled_reqs.append(styled)
             display["documentation_requirements"] = styled_reqs
+
+        # --- Surface when this document is actually required (e.g. "only
+        # for wholesale/TPO transactions") as the FIRST entry of
+        # documentation_requirements -- see tools.doc_rules.
+        # presence_requirement(). Folded directly into this array (rather
+        # than a separate display["presence_requirement"] key) per request
+        # since the frontend only renders documentation_requirements (added
+        # 9 Dec 2026). ---
+        presence = (dr.get("presence_requirement") or "").strip()
+        if presence:
+            doc_reqs = display.get("documentation_requirements")
+            if not isinstance(doc_reqs, list):
+                doc_reqs = []
+            if not doc_reqs or doc_reqs[0] != presence:
+                display["documentation_requirements"] = [presence] + [
+                    r for r in doc_reqs if r != presence
+                ]
 
     final_output["document_requests"] = doc_requests
     styled_total = sum(1 for dr in doc_requests if dr.get("display") and dr["display"].get("document_heading"))
