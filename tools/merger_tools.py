@@ -473,6 +473,14 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     # most repeated finding in the whole report.
     "title invoice": {
         "title fee sheet", "smart fee", "smartfee", "title fee",
+        # Round-6 UAT (9 Dec 2026): the real Task Tile category name on 3
+        # of 4 UAT loans is the single-word, plural "SmartFees" -- this is
+        # an exact-match alias set (unlike doc_rules.py's
+        # _TITLE_INVOICE_EVIDENCE_TOKENS substring check, which "smart fee"
+        # already covered via a trailing-s prefix match), so the exact
+        # string is needed here too or the evidence check passes but the
+        # document itself never actually gets linked to the condition.
+        "smartfees",
     },
     "w-2 or 1099 tax transcripts": {
         "tax transcripts", "irs tax transcripts", "w2 transcripts",
@@ -4983,8 +4991,19 @@ def _attribute_satisfied_specs(
 # Insurance linked to an expired policy from another property, or a Lease
 # for another property linked to Current Lease Agreement, were both
 # confirmed on loan 513.
+#
+# "property tax certificate" added 9 Dec 2026 (round-6 UAT, SBIQ-4276):
+# confirmed on loan 3 (90000108529) -- its "property tax certificate"
+# alias set matches both the real "Tax Cert" category (propertyAddress "15785
+# MANDAN RD", Apple Valley CA -- the actual subject property) and an
+# unrelated "Property Tax" category (propertyAddress "2925 W BARREL DR",
+# Tucson AZ -- a different property entirely, presumably from another REO
+# the borrower owns), and both were linking to the same condition with no
+# address filtering. Confirmed both documents carry a `propertyAddress`
+# dict extracted field, so this needs no new address-key lookup support.
 _PROPERTY_SCOPED_TYPES = {
     "hazard insurance", "flood hazard determination", "rental agreement",
+    "property tax certificate",
 }
 
 # Ticket 4277 ("Keep Each Condition's Requirements to What Applies"):
@@ -5012,6 +5031,15 @@ _DOC_PROPERTY_ADDRESS_KEYS = (
 )
 
 
+# Street-line keys to prefer, in order, when a document's address is a
+# structured dict rather than a flat string -- see _address_key's 9 Dec
+# 2026 fix below.
+_ADDRESS_DICT_STREET_KEYS = (
+    "address1", "address_1", "addressLine1", "address_line_1",
+    "street", "street1", "streetAddress", "line1", "fullAddress",
+)
+
+
 def _address_key(addr: object) -> str:
     """Loose normalization for comparing two property addresses that may
     be formatted differently (unit numbers, abbreviations, casing) --
@@ -5019,13 +5047,49 @@ def _address_key(addr: object) -> str:
     is stable enough to tell two genuinely different properties apart
     without false-negative-ing on formatting noise. Returns "" for
     anything unusable (never used to positively match, only to compare
-    two non-empty keys)."""
+    two non-empty keys).
+
+    Round-6 UAT (9 Dec 2026, SBIQ-4275): a structured address dict (e.g.
+    Tasktile's `propertyAddress: {city, state, zipCode, address1, ...}`)
+    used to be flattened by blindly joining EVERY string/int value in
+    whatever order the dict happened to iterate in -- for a dict shaped
+    {city, state, zipCode, address1, ...}, that put city/state/zip FIRST
+    and the actual street line fourth, so the "first 3 tokens" truncation
+    below kept only "<city> <state> <zip>" and silently discarded the
+    street address entirely. Confirmed on loan 4 (round-6 UAT):
+    `propertyAddress={"city": "Antioch", "state": "California", "zipCode":
+    "94509", "address1": "1321 Aster Dr"}` normalized to "antioch
+    california 94509" instead of "1321 aster dr", so a submitted Rental
+    Agreement for the correct subject property was wrongly treated as a
+    different-property document and filtered out by
+    _filter_to_subject_property -- the root cause of "Current Lease
+    Agreement" never linking despite the signed lease being in the file.
+    Now prefers an explicit street-line key first; only falls back to
+    joining every value (old behavior) when the dict has none of them."""
     if isinstance(addr, dict):
-        addr = " ".join(str(v) for v in addr.values() if isinstance(v, (str, int)))
+        street = next(
+            (addr[k] for k in _ADDRESS_DICT_STREET_KEYS
+             if isinstance(addr.get(k), (str, int)) and str(addr.get(k)).strip()),
+            None,
+        )
+        addr = street if street is not None else " ".join(
+            str(v) for v in addr.values() if isinstance(v, (str, int))
+        )
     s = str(addr or "").strip().lower()
     if not s:
         return ""
-    tokens = [t for t in "".join(c if c.isalnum() or c.isspace() else " " for c in s).split()]
+    raw_tokens = "".join(c if c.isalnum() or c.isspace() else " " for c in s).split()
+    # Strip ordinal suffixes ("44th" -> "44") so a street number/name token
+    # compares equal regardless of which side spelled it with the ordinal
+    # and which didn't. Confirmed needed on loan 2 (round-6 UAT): the
+    # subject address field says "934 44th Street 1" but the submitted
+    # Property Tax documents' own extracted address1 says "934 44 STREET
+    # ..." (no ordinal) -- without this, "44th" vs "44" made every one of
+    # that loan's 3 property-tax documents look like a different property
+    # and get wrongly filtered out, a real false-negative regression risk
+    # introduced by adding "property tax certificate" to
+    # _PROPERTY_SCOPED_TYPES.
+    tokens = [re.sub(r"^(\d+)(st|nd|rd|th)$", r"\1", t) for t in raw_tokens]
     return " ".join(tokens[:3])
 
 
@@ -5057,6 +5121,17 @@ def _filter_to_subject_property(
     if doc_type_canonical.strip().lower() not in _PROPERTY_SCOPED_TYPES:
         return matches
     subject_address = (scenario_summary.get("property") or {}).get("address") or ""
+    # scenario_tools.py's build_scenario_summary uses the literal string
+    # "unknown" (not None/"") as its universal sentinel for "field not
+    # resolved" -- confirmed the root cause of a real bug (round-6 UAT,
+    # SBIQ-4275): treating "unknown" as a real, comparable address meant a
+    # genuinely correct same-property document could never match it (no
+    # real address literally equals the word "unknown"), so it was wrongly
+    # excluded instead of safely un-filtered. Normalize it to "" here so it
+    # hits the same "address not known -> don't filter" path as a missing
+    # field everywhere else in this function.
+    if subject_address.strip().lower() == "unknown":
+        subject_address = ""
     # Deliberately NOT falling back to the unfiltered set when this zeros
     # out every match -- that's the entire point of the ticket (513's
     # Hazard Insurance case: a policy for a different property existed,
