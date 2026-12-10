@@ -360,7 +360,7 @@
       },
       {
         "text": "Names of borrowers on Evidence of Insurance must reflect the same as the names on the note.",
-        "condition": null,
+        "condition": "occupancy=primary_residence",
         "heading": "EVIDENCE OF HAZARD INSURANCE"
       },
       {
@@ -370,7 +370,7 @@
       },
       {
         "text": "Mailing address on Evidence of Insurance must be the same as property address.",
-        "condition": null,
+        "condition": "occupancy=primary_residence",
         "heading": "EVIDENCE OF HAZARD INSURANCE"
       },
       {
