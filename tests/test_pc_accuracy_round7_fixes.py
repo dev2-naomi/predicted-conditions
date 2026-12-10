@@ -92,6 +92,14 @@ def _flags(**overrides) -> dict:
     return derive_flags(_ss(**overrides))
 
 
+def _submitted(name: str, doc_type: str = "", extracted_fields: dict | None = None) -> dict:
+    return {
+        "name": name,
+        "doc_type": doc_type or name,
+        "extracted_fields": extracted_fields or {},
+    }
+
+
 # ---------------------------------------------------------------------------
 # Fix A: Borrower Certification as to Business Purpose no longer
 # blanket-satisfied by a Borrowers Authorization.
@@ -318,6 +326,48 @@ class TestFixC_NoDuplicateRentalIncomeFloors:
         assert "Current Lease Agreement" not in types
         assert "Rental Income Calculations Worksheet" not in types
         assert "Current Lease Agreement" in stats["removed"]
+        assert "Rental Income Calculations Worksheet" in stats["removed"]
+
+    def test_real_submitted_lease_is_not_swept_even_with_form_1007_present(self):
+        """SBIQ-4275 regression guard (caught live on round5_loan4 before
+        this carve-out landed): that loan's manifest has a GENUINE
+        "Rental Agreement" document, which must keep surfacing/linking
+        even though Form 1007 is also being asked for -- the sweep must
+        only drop a SPECULATIVE lease ask with no real document behind
+        it, never a real one. "Rental Income Calculations Worksheet" has
+        no such carve-out (never a real borrower-submitted document) and
+        must still be swept."""
+        flags_kwargs = dict(
+            purpose="Rate/Term Refinance", occupancy="Investment",
+            income_profile={"income_doc_label": "DSCR"},
+            program="Investor DSCR",
+            _submitted_docs=[_submitted("Rental Agreement", "Rental Agreement")],
+        )
+        flags = _flags(**flags_kwargs)
+        assert flags["is_dscr"] is True
+        assert flags["is_noo"] is True
+        llm_merged = [
+            {
+                "document_type": "Current Lease Agreement",
+                "document_category": "Income", "priority": "P2",
+                "severity": "SOFT-STOP", "source_module": "02",
+                "specifications": [], "reasons_needed": ["LLM-proposed"],
+            },
+            {
+                "document_type": "Rental Income Calculations Worksheet",
+                "document_category": "Income", "priority": "P2",
+                "severity": "SOFT-STOP", "source_module": "02",
+                "specifications": [], "reasons_needed": ["LLM-proposed"],
+            },
+        ]
+        docs, stats = apply_deterministic_rules(
+            llm_merged, _ss(**flags_kwargs), canonical_fn=_canonical_doc_type,
+        )
+        types = {d["document_type"] for d in docs}
+        assert "FNMA Form 1007" in types
+        assert "Current Lease Agreement" in types
+        assert "Rental Income Calculations Worksheet" not in types
+        assert "Current Lease Agreement" not in stats["removed"]
         assert "Rental Income Calculations Worksheet" in stats["removed"]
 
     def test_noo_without_dscr_still_gets_form_1007_only(self):

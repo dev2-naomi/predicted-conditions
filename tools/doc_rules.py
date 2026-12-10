@@ -1939,6 +1939,33 @@ _RENT_SCHEDULE_SUPPRESSED = {
     "rental agreement", "lease agreement", "rental income calculations worksheet",
 }
 
+# A real, submitted lease is NEVER an over-ask -- it should still surface
+# and link normally even on a loan where FNMA Form 1007 is also being
+# floored/proposed (see apply_deterministic_rules' round-7-follow-up
+# sweep below). Narrow substring tokens matching the "rental agreement"
+# canonical type's own alias set (tools/merger_tools.py's
+# _DOCTYPE_ALIASES["rental agreement"]: lease agreement/lease/rental
+# lease/current lease agreement) -- NOT matched against "rental income
+# calculations worksheet" (never a real borrower-submitted document, see
+# _RENT_SCHEDULE_SUPPRESSED's own comment above), so that one is always
+# dropped once Form 1007 is present, evidence or not.
+_LEASE_EVIDENCE_TOKENS = ("lease", "rental agreement")
+
+
+def _has_submitted_lease(ss: dict) -> bool:
+    """True when a real lease/rental-agreement document was itself
+    submitted -- see _LEASE_EVIDENCE_TOKENS above. Confirmed real case:
+    SBIQ-4275 (round5_loan4's genuine "Rental Agreement" manifest
+    category), which must keep surfacing and linking even when Form 1007
+    is also being asked for -- only a SPECULATIVE lease ask (no real
+    document behind it) should be dropped in favor of Form 1007 alone."""
+    for sdoc in ss.get("_submitted_docs") or []:
+        name = str(sdoc.get("name") or "").strip().lower()
+        dtype = str(sdoc.get("doc_type") or "").strip().lower()
+        if any(tok in name or tok in dtype for tok in _LEASE_EVIDENCE_TOKENS):
+            return True
+    return False
+
 # Title Invoice evidence tokens -- ticket 4274: "Title Invoice predicted on
 # all four [UAT loans]; the underwriter asked for it on none." Unlike Deed
 # of Trust/Grant Deed/Owner Occupancy Certification (which categorically
@@ -2269,16 +2296,25 @@ def apply_deterministic_rules(
     # actually been submitted yet -- the exact same "two asks for one
     # either/or requirement" bug, just arriving via the LLM path instead
     # of the floor-vs-floor collision the first round-7 fix addressed.
-    # This final sweep is evidence-INDEPENDENT and origin-INDEPENDENT:
-    # once Form 1007 is present anywhere in the fully-assembled docs list
-    # (LLM-proposed or floor-injected), every _RENT_SCHEDULE_SUPPRESSED
-    # entry is dropped regardless of which layer produced it, since
-    # Form 1007's market-rent schedule already covers the same either/or
-    # evidence that set exists to protect.
+    #
+    # IMPORTANT carve-out (caught live on round5_loan4 before this landed
+    # -- a real regression of SBIQ-4275, which this exact loan's manifest
+    # genuinely has a "Rental Agreement" document for): a real, submitted
+    # lease is NEVER an over-ask and must keep surfacing/linking even when
+    # Form 1007 is also being floored/proposed -- see
+    # _has_submitted_lease's docstring. Only a SPECULATIVE lease/worksheet
+    # ask with no real document behind it gets dropped in favor of Form
+    # 1007 alone; "Rental Income Calculations Worksheet" has no such
+    # carve-out (never a real borrower-submitted document, see
+    # _RENT_SCHEDULE_SUPPRESSED's own comment).
     if any(canon(dr.get("document_type") or "") == "fnma form 1007" for dr in docs):
+        has_real_lease = _has_submitted_lease(scenario_summary)
         kept: list[dict] = []
         for dr in docs:
-            if canon(dr.get("document_type") or "") in _RENT_SCHEDULE_SUPPRESSED:
+            dt_canon = canon(dr.get("document_type") or "")
+            if dt_canon in _RENT_SCHEDULE_SUPPRESSED and not (
+                dt_canon in ("rental agreement", "lease agreement") and has_real_lease
+            ):
                 removed.append(dr.get("document_type") or "")
             else:
                 kept.append(dr)
