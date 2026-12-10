@@ -1445,8 +1445,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "policy's own stated property-insurance expiration date"],
              ["Master property insurance policy required for condominium projects per "
               "NQMF guidelines"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
-             "CONDOMINIUM AND PUD PROJECT INSURANCE REQUIREMENTS; CONDO PROJECTS"))
+             guideline_reference=_guideline_citation(
+                 "CONDOMINIUM AND PUD PROJECT INSURANCE REQUIREMENTS", "CONDO PROJECTS"
+             )))
 
     # --- Ticket 4278: documents almost every loan needs ------------------
     # These were asked for on nearly every one of the 4 UAT test loans
@@ -1624,8 +1625,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "from the 1099 paid to the borrower's business"],
              ["1099 income paid to the borrower's own business requires an Expense "
               "Letter to determine qualifying income, per NQMF Alt Doc guidelines"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
-             "IRS FORM 1099 (ALT DOC)"))
+             guideline_reference=_guideline_citation("IRS FORM 1099 (ALT DOC)")))
 
     # Round-4 UAT (30 Nov 2026) dig-more item 9: "Certificate of
     # Occupancy / Tax Estimate" for new construction. Guideline-grounded,
@@ -1652,7 +1652,7 @@ def conditional_docs(flags: dict) -> list[dict]:
              ["New construction properties require a Certificate of Occupancy when "
               "the municipality requires one"],
              guideline_reference=(
-                 "NQM Funding, LLC Underwriting Guidelines: NEW CONSTRUCTION | " +
+                 _guideline_citation("NEW CONSTRUCTION") + " | " +
                  _masterlist_human_citation("MC-0678")
              )))
         docs.append(_doc("Tax Estimate", "Property", "P1", "HARD-STOP",
@@ -1663,7 +1663,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "estimate (guideline default: 1.5% of the purchase price if no estimate "
               "is available)"],
              guideline_reference=(
-                 "NQM Funding, LLC Underwriting Guidelines: NEW CONSTRUCTION | " +
+                 _guideline_citation("NEW CONSTRUCTION") + " | " +
                  _masterlist_human_citation("MC-0690")
              )))
 
@@ -1706,8 +1706,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "member of the entity on the mortgage"],
              ["Personal Guaranty is required for LLC-vested loans unless every member "
               "signs the Note both individually and as a member of the entity"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
-             "Personal Guaranty"))
+             guideline_reference=_guideline_citation("Personal Guaranty")))
 
     if flags.get("has_gift"):
         # Round-4 UAT (30 Nov 2026): "Gift" missed on loans 1 and 2 --
@@ -1727,8 +1726,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "estate agent, or any other interested party to the transaction"],
              ["Gift funds detected in the asset documentation -- a signed gift letter is "
               "required per NQMF guidelines"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
-             "Gift Documentation Requirements"))
+             guideline_reference=_guideline_citation("Gift Documentation Requirements")))
         docs.append(_doc("Gift Funds Verification", "Assets", "P1", "SOFT-STOP",
              ["Evidence the funds are in the donor's account, or evidence of transfer "
               "into the borrower's account (donor check + borrower deposit slip, donor "
@@ -1736,8 +1734,9 @@ def conditional_docs(flags: dict) -> list[dict]:
               "wire transfer evidence, or a settlement statement showing receipt)"],
              ["Donor ability and transfer of gift funds must be verified per NQMF "
               "guidelines"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
-             "Verifying Donor Ability and Transfer of the Gift Funds"))
+             guideline_reference=_guideline_citation(
+                 "Verifying Donor Ability and Transfer of the Gift Funds"
+             )))
 
     if flags.get("is_permanent_resident"):
         # Round-4 UAT (30 Nov 2026, loan 2): "Permanent Resident Card"
@@ -1758,8 +1757,7 @@ def conditional_docs(flags: dict) -> list[dict]:
               "stamp evidencing lawful permanent residence"],
              ["Borrower's citizenship is Permanent Resident Alien -- evidence of lawful "
               "permanent residency is required per NQMF guidelines"],
-             guideline_reference="NQM Funding, LLC Underwriting Guidelines: "
-             "PERMANENT RESIDENT ALIENS"))
+             guideline_reference=_guideline_citation("PERMANENT RESIDENT ALIENS")))
 
     if flags.get("appraisal_different_lender"):
         docs.append(_doc("Appraisal Transfer Letter", "Property", "P1", "HARD-STOP",
@@ -2527,6 +2525,125 @@ def _load_masterlist_conditions() -> dict:
     return _masterlist_conditions_cache
 
 
+_GUIDELINES_MD_PATH = _os.path.join(
+    _os.path.dirname(_os.path.dirname(__file__)), "data", "guidelines.md"
+)
+_guidelines_page_index_cache: dict[str, int] | None = None
+
+# data/guidelines.md is a markdown conversion of the real PDF underwriting
+# guidelines, and the conversion kept the PDF's own page-footer text verbatim
+# ("Page **N** of **130**") at a fixed, strictly increasing cadence (one per
+# page, 130 total) -- this is what lets us recover a real page number for a
+# citation instead of guessing one. Calibrated against the document's own
+# table of contents (e.g. "ZERO TOLERANCE – FRAUD .... 11" in the TOC; the
+# body's "ZERO TOLERANCE – FRAUD" heading is the first heading AFTER the
+# "Page 10 of 130" footer -- confirmed on >10 TOC/body pairs): content
+# appearing after a "Page N of 130" footer is on page N+1, not page N (the
+# footer marks the END of page N).
+_GUIDELINES_PAGE_FOOTER_RE = _re.compile(r"Page \*\*(\d+)\*\* of \*\*\d+\*\*")
+# A section heading in the body is rendered as a bold run starting the line
+# (optionally after a "- " bullet marker), e.g. "**CREDIT REPORT** " or
+# "- **Personal Guaranty** " -- trailing text after the closing ** (seen on
+# a few headings, e.g. "**LIMITED TRADELINES**  • Flex Select") and an
+# optional trailing colon inside the bold run (e.g. "**ELIGIBLE
+# TRADELINES:**") are both tolerated and stripped.
+_GUIDELINES_BODY_HEADING_RE = _re.compile(
+    r"^\s*(?:[-•]\s*)?\*\*([A-Za-z0-9][A-Za-z0-9 ,.\-–/&()'\u2019]{1,100}?):?\*\*"
+)
+# The table of contents lists every heading (including ones too minor to get
+# their own bold run in the body) as "HEADING .......... PAGE", used as a
+# fallback for any heading the body pass above doesn't resolve.
+_GUIDELINES_TOC_LINE_RE = _re.compile(
+    r"^\|?\s*\*{0,2}([A-Za-z0-9][A-Za-z0-9 ,.\-–/&()'\u2019:]*?)\s*\.{3,}\s*(\d+)\*{0,2}\|?\s*$"
+)
+
+
+def _normalize_guideline_heading(heading: str) -> str:
+    """Case- and whitespace-insensitive key for matching a heading string
+    as cited in data/canonical_doc_specs.json / doc_rules.py's hardcoded
+    citations against however it's actually rendered in guidelines.md's
+    body text or table of contents (which sometimes carries doubled
+    internal whitespace from the original PDF's own line-wrapping)."""
+    return _re.sub(r"\s+", " ", heading.strip().upper()).rstrip(":")
+
+
+def _load_guidelines_page_index() -> dict[str, int]:
+    """Builds (once, cached) a map of every underwriting-guidelines section
+    heading this file might cite -> the real PDF page number it's on,
+    normalized via _normalize_guideline_heading() for lookup. Body-text
+    bold headings are tried first (the heading's own page, where it
+    actually starts); the table of contents is the fallback for headings
+    with no standalone bold run in the body. Returns {} (not a crash, not
+    a fabricated page) if guidelines.md can't be read -- every caller
+    treats a missing page number as "cite without one," never a guess."""
+    global _guidelines_page_index_cache
+    if _guidelines_page_index_cache is not None:
+        return _guidelines_page_index_cache
+    index: dict[str, int] = {}
+    try:
+        with open(_GUIDELINES_MD_PATH, "r", encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        _guidelines_page_index_cache = index
+        return index
+
+    page_markers: list[tuple[int, int]] = []
+    for i, line in enumerate(lines):
+        m = _GUIDELINES_PAGE_FOOTER_RE.match(line.strip())
+        if m:
+            page_markers.append((i, int(m.group(1))))
+
+    def _page_for_line(line_idx: int) -> int:
+        page = 1
+        for marker_idx, marker_num in page_markers:
+            if marker_idx < line_idx:
+                page = marker_num + 1
+            else:
+                break
+        return page
+
+    # Pass 1: body bold headings (most specific -- the heading's actual page).
+    for i, line in enumerate(lines):
+        m = _GUIDELINES_BODY_HEADING_RE.match(line)
+        if m:
+            key = _normalize_guideline_heading(m.group(1))
+            index.setdefault(key, _page_for_line(i))
+
+    # Pass 2: table-of-contents dotted-leader lines, for anything pass 1
+    # missed (minor sub-headings with no standalone bold run in the body).
+    for line in lines:
+        m = _GUIDELINES_TOC_LINE_RE.match(line.strip())
+        if m:
+            key = _normalize_guideline_heading(m.group(1))
+            index.setdefault(key, int(m.group(2)))
+
+    _guidelines_page_index_cache = index
+    return index
+
+
+def _guidelines_page_for_heading(heading: str) -> int | None:
+    """Real guidelines.md PDF page number for one section heading, or None
+    if it can't be confirmed -- never a guess, see _load_guidelines_page_index."""
+    if not heading:
+        return None
+    return _load_guidelines_page_index().get(_normalize_guideline_heading(heading))
+
+
+def _guideline_citation(*headings: str) -> str:
+    """Human-readable "NQM Funding, LLC Underwriting Guidelines: ..."
+    citation for one or more data/guidelines.md section headings, each
+    suffixed with its real page number (e.g. "CREDIT REPORT (p. 42)") when
+    one can be confirmed. A heading with no confirmed page is cited by name
+    alone -- an absent page number is always honest, never fabricated.
+    Multiple headings are joined with "; ", same convention as the
+    pre-existing (pre-page-number) citations this replaces."""
+    parts = []
+    for h in headings:
+        page = _guidelines_page_for_heading(h)
+        parts.append(f"{h} (p. {page})" if page else h)
+    return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(parts)
+
+
 # A handful of masterlist conditions have no `description` text at all, or
 # one so short/truncated it reads as a dangling fragment rather than a real
 # sentence (the source spreadsheet's `description` column was apparently
@@ -3148,7 +3265,7 @@ def guideline_source_reference(doc_type: str) -> str:
         return ""
     headings = entry.get("source_headings")
     if headings:
-        return "NQM Funding, LLC Underwriting Guidelines: " + "; ".join(headings)
+        return _guideline_citation(*headings)
     masterlist_ids = entry.get("source_masterlist_ids")
     if masterlist_ids:
         return "; ".join(_masterlist_human_citation(m["id"]) for m in masterlist_ids)
@@ -3236,7 +3353,7 @@ def _build_spec_guideline_lookup() -> dict[str, dict[str, str]]:
                 continue
             heading = item.get("heading")
             if heading:
-                per_item[text] = f"NQM Funding, LLC Underwriting Guidelines: {heading}"
+                per_item[text] = _guideline_citation(heading)
             else:
                 per_item[text] = doc_level_fallback
         out[doc_type] = per_item
