@@ -131,9 +131,34 @@ class TestLeaseNotOverAskedOnNonRentalIncomeInvestment:
         assert "Verification of Rent" in types
 
     def test_dscr_loan_still_gets_rental_agreement(self):
-        """Negative control: a genuinely rental-income-qualified (DSCR)
-        investment loan must still get Rental Agreement, from the
-        is_dscr block's own DSCR-specific entry."""
+        """A DSCR loan that is NOT also NOO (occupancy doesn't trigger
+        is_noo, so the is_noo block's "FNMA Form 1007" floor never fires)
+        must still get Rental Agreement from the is_dscr block's own
+        DSCR-specific entry -- the round-7 dedup fix (see
+        test_pc_accuracy_round7_fixes.py) only suppresses the lease when
+        Form 1007 is ALSO being floored for the same loan, not
+        unconditionally for every DSCR loan."""
+        flags = _flags(
+            purpose="Purchase",
+            occupancy="Owner-Occupied",
+            income_profile={"income_doc_label": "DSCR"},
+            program="Investor DSCR",
+        )
+        assert flags["is_dscr"] is True
+        assert flags["is_noo"] is False
+        docs = _floor_and_conditional(flags)
+        assert "Rental Agreement" in _types(docs)
+        assert "FNMA Form 1007" not in _types(docs)
+
+    def test_dscr_noo_loan_gets_1007_not_a_duplicate_rental_agreement(self):
+        """Round-7 UAT (10 Dec 2026, live-reproduced on round5_loan2/4):
+        the realistic DSCR+NOO shape (an investor DSCR loan) used to get
+        BOTH "FNMA Form 1007" (is_noo floor) AND "Rental Agreement"
+        (is_dscr floor) -- two separate asks for one either/or
+        requirement. Supersedes this class's old
+        test_dscr_loan_still_gets_rental_agreement assumption (which used
+        to run this exact DSCR+Investment shape); see
+        test_pc_accuracy_round7_fixes.py for the full fix coverage."""
         flags = _flags(
             purpose="Purchase",
             occupancy="Investment",
@@ -141,8 +166,11 @@ class TestLeaseNotOverAskedOnNonRentalIncomeInvestment:
             program="Investor DSCR",
         )
         assert flags["is_dscr"] is True
+        assert flags["is_noo"] is True
         docs = _floor_and_conditional(flags)
-        assert "Rental Agreement" in _types(docs)
+        types = _types(docs)
+        assert "FNMA Form 1007" in types
+        assert "Rental Agreement" not in types
 
     def test_owner_occupied_loan_never_gets_rental_agreement_either(self):
         flags = _flags(occupancy="Owner-Occupied")
@@ -1222,14 +1250,23 @@ class TestFNMAForm1007Document:
         docs = _floor_and_conditional(flags)
         assert "FNMA Form 1007" in _types(docs)
 
-    def test_dscr_noo_loan_gets_both_1007_and_rental_agreement(self):
-        """Two distinct document types, not a duplicate -- DSCR's own
-        Rental Agreement (the lease) is unaffected by this addition."""
+    def test_dscr_noo_loan_gets_1007_but_not_duplicate_rental_agreement(self):
+        """Round-7 UAT (10 Dec 2026, live-reproduced on round5_loan2/4):
+        this used to assert BOTH "FNMA Form 1007" and "Rental Agreement"
+        were present, on the theory they're two distinct document types.
+        They are distinct types, but the live reasoning text itself
+        describes them as ONE either/or requirement ("Current executed
+        lease or market rent schedule (Form 1007/1025)") -- asking for
+        both produced two separate document_requests for the same
+        evidence. The is_dscr block's own Rental Agreement floor is now
+        suppressed whenever Form 1007 is already floored for the same
+        loan (see tools/doc_rules.py's is_dscr block and
+        test_pc_accuracy_round7_fixes.py)."""
         flags = _flags(occupancy="Investment Property", program="DSCR")
         docs = _floor_and_conditional(flags)
         types = _types(docs)
         assert "FNMA Form 1007" in types
-        assert "Rental Agreement" in types
+        assert "Rental Agreement" not in types
 
     def test_submitted_form_1007_variant_names_canonicalize(self):
         from tools.merger_tools import _canonical_doc_type

@@ -1419,10 +1419,32 @@ def conditional_docs(flags: dict) -> list[dict]:
         # schedule below, not a separate document a borrower submits --
         # removed. See _DSCR_SUPPRESSED (this also drops any LLM-freeform
         # version of the same request, not just this floor).
-        docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
-             ["Current executed lease or market rent schedule (Form 1007/1025)",
-              "Monthly rent amount"],
-             ["DSCR income is documented via lease or market rent schedule"]))
+        #
+        # Round-7 UAT (10 Dec 2026, live-reproduced on dev+prod, loans 2
+        # and 4): a loan that is BOTH is_dscr AND is_noo (the common DSCR
+        # investor case) used to get this "Rental Agreement" floor AND the
+        # is_noo block's own "FNMA Form 1007" floor above, producing TWO
+        # separate document_requests for what this very reasoning string
+        # calls one either/or requirement ("Current executed lease OR
+        # market rent schedule (Form 1007/1025)"). The two canonical doc
+        # types have no alias linking them (by design -- they're genuinely
+        # different documents, see _DOCTYPE_ALIASES's "fnma form 1007"
+        # entry), so the duplicate-collapse pass never merges them. Per
+        # this condition's own canonical spec text ("Short-term rentals are
+        # not permitted" is one of Rental Agreement's own characteristics),
+        # a lease genuinely may not exist yet for an investor DSCR
+        # purchase -- Form 1007's appraiser-produced market-rent schedule
+        # is the real universal fallback evidence, so when is_noo already
+        # floored it above (which happens earlier in this function), skip
+        # floor-asking for the lease separately; the lease is still asked
+        # for the pure-DSCR-without-NOO case (if that combination is ever
+        # possible) since FNMA Form 1007 is only floored inside the is_noo
+        # block.
+        if "FNMA Form 1007" not in {d["document_type"] for d in docs}:
+            docs.append(_doc("Rental Agreement", "Income", "P1", "SOFT-STOP",
+                 ["Current executed lease or market rent schedule (Form 1007/1025)",
+                  "Monthly rent amount"],
+                 ["DSCR income is documented via lease or market rent schedule"]))
 
     if flags["is_condo"]:
         docs.append(_doc("Condo PUD Questionnaire", "Property", "P1", "SOFT-STOP",
