@@ -2250,6 +2250,40 @@ def apply_deterministic_rules(
     _inject(eligibility_required_docs(scenario_summary), bypass_negative_gates=True)
     _inject(required_documents_floor(scenario_summary), bypass_negative_gates=True)
 
+    # Round-7 UAT follow-up (10 Dec 2026, live-reproduced on PROD after the
+    # first round-7 fix landed, round5_loan2): conditional_docs()'s own
+    # is_dscr-block suppression (see its module comment) only stops the
+    # DETERMINISTIC FLOOR from double-asking when it floors both documents
+    # itself in the same call -- it has no visibility into a per-module LLM
+    # (steps 01-07) independently proposing "Current Lease Agreement" (or
+    # "Rental Income Calculations Worksheet") from its OWN guideline
+    # reading, which enters `docs` via the LLM merge BEFORE this function's
+    # first apply_negative_gates pass even runs (and that pass only
+    # consults real submitted-document evidence via
+    # has_appraisal_rent_schedule, not "will Form 1007 also be asked
+    # for"). Confirmed live on round5_loan2 (prod): module 02 proposed
+    # "Current Lease Agreement" AND "Rental Income Calculations
+    # Worksheet" independently; the deterministic floor's own "FNMA Form
+    # 1007" floored separately; neither LLM doc was caught by the
+    # evidence-based gate since no appraisal rent-schedule evidence had
+    # actually been submitted yet -- the exact same "two asks for one
+    # either/or requirement" bug, just arriving via the LLM path instead
+    # of the floor-vs-floor collision the first round-7 fix addressed.
+    # This final sweep is evidence-INDEPENDENT and origin-INDEPENDENT:
+    # once Form 1007 is present anywhere in the fully-assembled docs list
+    # (LLM-proposed or floor-injected), every _RENT_SCHEDULE_SUPPRESSED
+    # entry is dropped regardless of which layer produced it, since
+    # Form 1007's market-rent schedule already covers the same either/or
+    # evidence that set exists to protect.
+    if any(canon(dr.get("document_type") or "") == "fnma form 1007" for dr in docs):
+        kept: list[dict] = []
+        for dr in docs:
+            if canon(dr.get("document_type") or "") in _RENT_SCHEDULE_SUPPRESSED:
+                removed.append(dr.get("document_type") or "")
+            else:
+                kept.append(dr)
+        docs = kept
+
     stats = {
         "flags": flags,
         "removed": removed,
