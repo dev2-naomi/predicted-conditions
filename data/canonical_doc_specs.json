@@ -3475,27 +3475,27 @@
       },
       {
         "text": "Most recent 2 months of business bank statements must be provided if available",
-        "condition": null,
+        "condition": "documentation_type=bank_statement",
         "heading": "PERSONAL BANK STATEMENTS (ALT DOC)"
       },
       {
         "text": "Evidence of online transfer/check from the business account to the personal account must be evident to consider allowing 100% of deposits",
-        "condition": null,
+        "condition": "documentation_type=bank_statement",
         "heading": "PERSONAL BANK STATEMENTS (ALT DOC)"
       },
       {
         "text": "When using 100% of online transfer/check deposits going from the business account to the personal account, all other deposits are excluded",
-        "condition": null,
+        "condition": "documentation_type=bank_statement",
         "heading": "PERSONAL BANK STATEMENTS (ALT DOC)"
       },
       {
         "text": "At least one of the borrowers must be self-employed",
-        "condition": null,
+        "condition": "documentation_type=bank_statement",
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {
         "text": "All borrowers are required to be account holders of the bank accounts throughout the 12 or 24 months being used to qualify",
-        "condition": null,
+        "condition": "documentation_type=bank_statement",
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {

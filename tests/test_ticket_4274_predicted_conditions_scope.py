@@ -234,6 +234,26 @@ class TestAC3_DSCRLoanNoWageIncomeDocs:
 # ---------------------------------------------------------------------------
 
 class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
+    """NOTE (round-7 UAT, 10 Dec 2026, live-reproduced on round5_loan2
+    (purchase) and round5_loan4 (refinance)): the realistic DSCR+NOO
+    shape every one of these tests already used (occupancy="Investment")
+    means the is_noo block's "FNMA Form 1007" floor ALWAYS fires
+    alongside the is_dscr block's "Rental Agreement" floor -- the exact
+    double-ask this report found as a live bug (two separate
+    document_requests for one either/or "lease or 1007" requirement).
+    tools/doc_rules.py's is_dscr block now suppresses the Rental
+    Agreement floor outright whenever Form 1007 is already floored for
+    the same loan, REGARDLESS of purchase-vs-refinance and REGARDLESS of
+    whether an appraisal rent-schedule has actually been submitted yet --
+    this is a floor-time ask-dedup, not an evidence-based suppression, so
+    it fires earlier and unconditionally relative to the
+    has_appraisal_rent_schedule-gated check below. This class's tests
+    below are updated accordingly; the underlying has_appraisal_rent_
+    schedule/_RENT_SCHEDULE_SUPPRESSED evidence-based gate itself is left
+    untouched (still correct defensive coverage for any future scenario
+    where is_noo doesn't fire for a DSCR loan). See
+    test_pc_accuracy_round7_fixes.py for full round-7 fix coverage."""
+
     def test_rent_schedule_present_suppresses_both(self):
         flags = _flags(
             purpose="Purchase",
@@ -249,20 +269,20 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
         )
         assert flags["has_appraisal_rent_schedule"] is True
         docs = _floor_and_conditional(flags)
-        # Confirm the DSCR injection really did add this first, so the
-        # test actually exercises suppression rather than it simply never
-        # having been added. "Rental Income Calculations Worksheet" is no
-        # longer injected at all for DSCR loans (round-4/round-5 UAT, 30
-        # Nov + 2 Dec 2026: confirmed repeat over-ask on a real DSCR loan
-        # in both rounds -- the DSCR ratio calc is underwriting's own
-        # internal work product, not a borrower-submitted document) --
-        # see TestAC4's other tests below for that part of this class.
-        assert "Rental Agreement" in _types(docs)
+        # Round-7 fix: Form 1007 is floored (is_noo), and Rental
+        # Agreement's own floor is suppressed right here since Form 1007
+        # already covers the either/or ask -- it never even reaches
+        # apply_negative_gates needing to remove it. "Rental Income
+        # Calculations Worksheet" is still never injected at all for DSCR
+        # loans (round-4/round-5 UAT, 30 Nov + 2 Dec 2026 finding).
+        assert "FNMA Form 1007" in _types(docs)
+        assert "Rental Agreement" not in _types(docs)
         assert "Rental Income Calculations Worksheet" not in _types(docs)
         out, removed = apply_negative_gates(docs, flags)
         out_types = _types(out)
         assert "Rental Agreement" not in out_types
-        assert "Rental Agreement" in removed
+        # Nothing left to remove at the gate stage -- it was never floored.
+        assert "Rental Agreement" not in removed
 
     def test_free_text_1007_mention_also_detected(self):
         flags = _flags(
@@ -279,14 +299,15 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
         )
         assert flags["has_appraisal_rent_schedule"] is True
 
-    def test_no_rent_schedule_evidence_does_not_suppress(self):
-        """Negative control: without any appraisal rent-schedule
-        evidence, Rental Agreement stays (we don't over-suppress on
-        absence of data -- same principle as every other best-effort flag
-        in this module). Rental Income Calculations Worksheet is never
-        injected for DSCR loans regardless (see round-4/round-5 UAT
-        comment above), so it's absent either way -- not a suppression
-        outcome being tested here."""
+    def test_no_rent_schedule_evidence_also_does_not_get_a_duplicate_lease(self):
+        """Round-7 supersedes this test's old "negative control" premise
+        (that Rental Agreement stays open without submitted evidence):
+        round5_loan2 reproduced this exact double-ask with ZERO submitted
+        evidence of either document, so the fix is evidence-independent --
+        Form 1007 being floored at all is sufficient to drop the
+        duplicate lease ask, whether or not an appraisal has been
+        submitted yet. "Rental Income Calculations Worksheet" remains
+        absent regardless (see round-4/round-5 UAT comment above)."""
         flags = _flags(
             purpose="Purchase",
             occupancy="Investment",
@@ -298,13 +319,19 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
         docs = _floor_and_conditional(flags)
         out, _ = apply_negative_gates(docs, flags)
         out_types = _types(out)
-        assert "Rental Agreement" in out_types
+        assert "FNMA Form 1007" in out_types
+        assert "Rental Agreement" not in out_types
         assert "Rental Income Calculations Worksheet" not in out_types
 
-    def test_refinance_with_rent_schedule_is_not_suppressed(self):
-        """The ticket specifically says "on a purchase" -- a refinance
-        with an existing tenant already in place still needs its own
-        lease evidence even if the appraisal also carries a 1007."""
+    def test_refinance_also_does_not_get_a_duplicate_lease(self):
+        """Round-7 UAT (round5_loan4, a real DSCR+NOO refinance) found
+        this exact double-ask on a REFINANCE too, superseding this test's
+        old assumption (title kept for git-blame continuity) that a
+        refinance's existing tenant always needs separate lease evidence
+        even when Form 1007 is also being asked for. The floor-time dedup
+        fires on is_noo regardless of is_purchase/is_refinance, matching
+        the live-reproduced bug on both round5_loan2 (purchase) and
+        round5_loan4 (refinance)."""
         flags = _flags(
             purpose="Cash-OutRefinance",
             occupancy="Investment",
@@ -315,8 +342,34 @@ class TestAC4_RentScheduleReplacesLeaseOnDSCRPurchase:
             ],
         )
         docs = _floor_and_conditional(flags)
+        assert "FNMA Form 1007" in _types(docs)
+        assert "Rental Agreement" not in _types(docs)
         out, _ = apply_negative_gates(docs, flags)
-        assert "Rental Agreement" in _types(out)
+        assert "Rental Agreement" not in _types(out)
+
+    def test_dscr_without_noo_still_keeps_the_evidence_based_gate(self):
+        """Defensive-coverage check: if is_noo somehow does NOT fire for
+        a DSCR loan (Form 1007 never floored), the pre-existing
+        evidence-based has_appraisal_rent_schedule gate still correctly
+        suppresses Rental Agreement on a purchase once a rent-schedule-
+        bearing appraisal is actually submitted -- this older mechanism
+        is untouched by the round-7 fix."""
+        flags = _flags(
+            purpose="Purchase",
+            occupancy="Owner-Occupied",
+            income_profile={"income_types": ["DSCR"]},
+            program="Investor DSCR",
+            _submitted_docs=[
+                _submitted("Appraisal Report", "Appraisal Report", {"marketRent": 2400}),
+            ],
+        )
+        assert flags["is_noo"] is False
+        docs = _floor_and_conditional(flags)
+        assert "FNMA Form 1007" not in _types(docs)
+        assert "Rental Agreement" in _types(docs)
+        out, removed = apply_negative_gates(docs, flags)
+        assert "Rental Agreement" not in _types(out)
+        assert "Rental Agreement" in removed
 
 
 # ---------------------------------------------------------------------------

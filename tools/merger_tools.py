@@ -61,11 +61,25 @@ from tools.shared.manifest_parser import _bank_statement_account_number
 #   Statement as valid evidence, without merging those three into a single
 #   request — see the "asset" entry below for the bug this fixes).
 
-_DOCTYPE_BLANKET_ALIASES: dict[str, set[str]] = {
-    "borrower certification as to business purpose": {
-        "borrowers authorization",
-    },
-}
+# Round-7 UAT (10 Dec 2026, live-reproduced on dev+prod, loans 2/3/4): this
+# dict used to map "borrower certification as to business purpose" ->
+# {"borrowers authorization"}, inherited unchanged from the very first
+# alias map added 5 Jun 2026 (commit 3dded6a, before the blanket/variant/
+# evidence-only maps were even split into three). A generic FCRA-style
+# "Borrowers Authorization" (signed authorization for the lender to verify
+# credit/employment/income/asset info — see its own canonical_doc_specs.json
+# entry) has ZERO content overlap with the DSCR-specific "Borrower
+# Certification as to Business Purpose" (a signed cash-out/business-purpose
+# certification — see data/guidelines.md's "WRITTEN EXPLANATIONS FOR
+# DEROGATORY CREDIT"/cash-out-refinance section). Treating it as a BLANKET
+# match satisfied every spec on the condition with zero real evidence,
+# confirmed live on round5_loan2/3/4. The legitimate, narrower alias for
+# this canonical type ("borrower certifications and disclosure" — a real
+# name variant of the SAME document, added 30 Sep 2026, commit 67fbbc8)
+# already lives in _DOCTYPE_ALIASES below and is unaffected by this
+# removal. No replacement blanket alias is warranted: "Borrowers
+# Authorization" simply isn't equivalent evidence for this condition.
+_DOCTYPE_BLANKET_ALIASES: dict[str, set[str]] = {}
 
 _DOCTYPE_EVIDENCE_ALIASES: dict[str, set[str]] = {
     # Generic eligibility-engine-flagged "Asset" document_type (distinct
