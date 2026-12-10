@@ -51,6 +51,7 @@ load_dotenv(REPO_DIR / ".env")
 import json
 
 from tools.doc_rules import (
+    apply_deterministic_rules,
     conditional_docs,
     derive_flags,
     guideline_canonical_specs,
@@ -273,6 +274,51 @@ class TestFixC_NoDuplicateRentalIncomeFloors:
         types = _types(docs)
         assert "FNMA Form 1007" not in types
         assert "Rental Agreement" in types
+
+    def test_llm_proposed_lease_duplicate_is_swept_by_apply_deterministic_rules(self):
+        """Round-7 follow-up (10 Dec 2026, live-reproduced on PROD,
+        round5_loan2): the floor-level fix alone doesn't help when a
+        per-module LLM (not the floor) independently proposes "Current
+        Lease Agreement" / "Rental Income Calculations Worksheet" from
+        its own guideline reading -- confirmed live via source_module
+        "02" on the duplicate entries, with zero submitted appraisal
+        rent-schedule evidence (so the pre-existing evidence-based gate
+        never fires either). apply_deterministic_rules' final sweep must
+        catch this regardless of which layer produced the duplicate."""
+        flags = _flags(
+            purpose="Purchase",
+            occupancy="Investment",
+            income_profile={"income_doc_label": "DSCR"},
+            program="Investor DSCR",
+        )
+        llm_merged = [
+            {
+                "document_type": "Current Lease Agreement",
+                "document_category": "Income", "priority": "P2",
+                "severity": "SOFT-STOP", "source_module": "02",
+                "specifications": [], "reasons_needed": ["LLM-proposed"],
+            },
+            {
+                "document_type": "Rental Income Calculations Worksheet",
+                "document_category": "Income", "priority": "P2",
+                "severity": "SOFT-STOP", "source_module": "02",
+                "specifications": [], "reasons_needed": ["LLM-proposed"],
+            },
+        ]
+        docs, stats = apply_deterministic_rules(
+            llm_merged, _ss(
+                purpose="Purchase", occupancy="Investment",
+                income_profile={"income_doc_label": "DSCR"},
+                program="Investor DSCR",
+            ),
+            canonical_fn=_canonical_doc_type,
+        )
+        types = {d["document_type"] for d in docs}
+        assert "FNMA Form 1007" in types
+        assert "Current Lease Agreement" not in types
+        assert "Rental Income Calculations Worksheet" not in types
+        assert "Current Lease Agreement" in stats["removed"]
+        assert "Rental Income Calculations Worksheet" in stats["removed"]
 
     def test_noo_without_dscr_still_gets_form_1007_only(self):
         """Negative control: a non-DSCR NOO loan (e.g. bank-statement
