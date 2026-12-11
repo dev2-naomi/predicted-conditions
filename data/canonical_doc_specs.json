@@ -719,26 +719,6 @@
         "heading": "TITLE POLICY REQUIREMENTS"
       },
       {
-        "text": "Title insurer must be qualified to do business in the state where the subject property is located.",
-        "condition": null,
-        "heading": "TITLE POLICY REQUIREMENTS"
-      },
-      {
-        "text": "Title insurer and policy must conform to Fannie Mae/Freddie Mac requirements.",
-        "condition": null,
-        "heading": "TITLE POLICY REQUIREMENTS"
-      },
-      {
-        "text": "Title insurer must be duly authorized and licensed, as required, to issue title insurance in the state where the property is located.",
-        "condition": null,
-        "heading": "TITLE POLICY UNDERWRITER"
-      },
-      {
-        "text": "Title insurer must be evaluated in accordance with the lender's procedures for title insurer approval, which may include factors such as an acceptable rating from a rating agency, financial strength of the title insurer, adequate reserves, or record related to satisfactory title claim resolution.",
-        "condition": null,
-        "heading": "TITLE POLICY UNDERWRITER"
-      },
-      {
         "text": "All files must contain a 24-month title history from an acceptable source.",
         "condition": null,
         "heading": "CHAIN OF TITLE"
@@ -747,36 +727,6 @@
         "text": "Transfer date, price, and buyer and seller names on any title transfers that occurred within the previous 24 months should be provided.",
         "condition": null,
         "heading": "CHAIN OF TITLE"
-      },
-      {
-        "text": "Vesting history should be reviewed for inconsistencies or any indication of flipping activity.",
-        "condition": null,
-        "heading": "CHAIN OF TITLE"
-      },
-      {
-        "text": "Encroachments of one foot or less on adjoining property by eaves or other overhanging projections or by driveways are allowable title exceptions provided there is at least a 10-foot clearance between the buildings on the subject property and the property line affected by the encroachments.",
-        "condition": null,
-        "heading": "TITLE EXCEPTIONS"
-      },
-      {
-        "text": "Encroachments on the subject property by improvements on adjoining property are allowable title exceptions provided these encroachments extend one foot or less over the property line of the subject property, have a total area of 50 square feet or less, do not touch any buildings, and do not interfere with the use of any improvements on the subject property or the use of the subject property not occupied by improvements.",
-        "condition": null,
-        "heading": "TITLE EXCEPTIONS"
-      },
-      {
-        "text": "Encroachments on adjoining properties by hedges or removable fences are allowable title exceptions.",
-        "condition": null,
-        "heading": "TITLE EXCEPTIONS"
-      },
-      {
-        "text": "Liens for real estate or ad valorem taxes and assessments not yet due and payable are allowable title exceptions.",
-        "condition": null,
-        "heading": "TITLE EXCEPTIONS"
-      },
-      {
-        "text": "Outstanding oil, water, or mineral rights are allowable title exceptions if they do not materially alter the contour of the property or impair its value or usefulness for its intended purposes.",
-        "condition": null,
-        "heading": "TITLE EXCEPTIONS"
       }
     ]
   },
