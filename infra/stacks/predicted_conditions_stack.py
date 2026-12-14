@@ -285,7 +285,7 @@ class PredictedConditionsStack(Stack):
                 "CHECKPOINT_S3_BUCKET": checkpoint_offload_bucket.bucket_name,
                 "AGENT_SECRETS_ARN": agent_secrets.secret_arn,
                 "ANTHROPIC_MODEL": _deploy_env("ANTHROPIC_MODEL", "claude-opus-4-5"),
-                "ANTHROPIC_FALLBACK_MODEL": _deploy_env("ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-4-5"),
+                "ANTHROPIC_FALLBACK_MODEL": _deploy_env("ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-5-5"),
                 "LLM_TEMPERATURE": _deploy_env("LLM_TEMPERATURE", "0.2"),
                 "OPENAI_FALLBACK_MODEL": _deploy_env("OPENAI_FALLBACK_MODEL", "gpt-5"),
                 "OPENAI_REASONING_EFFORT": _deploy_env("OPENAI_REASONING_EFFORT", "medium"),
@@ -343,7 +343,7 @@ class PredictedConditionsStack(Stack):
                 "CHECKPOINT_S3_BUCKET": checkpoint_offload_bucket.bucket_name,
                 "AGENT_SECRETS_ARN": agent_secrets.secret_arn,
                 "ANTHROPIC_MODEL": _deploy_env("ANTHROPIC_MODEL", "claude-opus-4-5"),
-                "ANTHROPIC_FALLBACK_MODEL": _deploy_env("ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-4-5"),
+                "ANTHROPIC_FALLBACK_MODEL": _deploy_env("ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-5-5"),
                 # Only applied when the active model is non-Opus (Opus's
                 # extended thinking forces temperature=1 regardless — see
                 # agent.py). Lower = more consistent wording across reruns.

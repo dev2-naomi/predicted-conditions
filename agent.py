@@ -22,6 +22,7 @@ import logging
 import os
 import queue
 import random
+import re
 import threading
 import time
 from typing import Annotated, Any, Literal
@@ -352,7 +353,9 @@ _fallback_specs: list[tuple[str, Any]] = []
 # override above — no point building a second client against the same
 # (missing/invalid) Anthropic key when that's precisely why the override
 # is active.
-_FALLBACK_MODEL = os.environ.get("ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-4-5")
+_FALLBACK_MODEL = os.environ.get("ANTHROPIC_FALLBACK_MODEL", "claude-sonnet-5-5")
+# Claude 5 models reject `temperature` with a 400.
+_NO_TEMPERATURE_MODEL = re.compile(r"^claude-(sonnet|opus|haiku|fable)-5")
 if (
     _FALLBACK_MODEL
     and _FALLBACK_MODEL != _MODEL
@@ -367,7 +370,7 @@ if (
     }
     if "opus" in _FALLBACK_MODEL:
         _fallback_kwargs["thinking"] = {"type": "enabled", "budget_tokens": 8192}
-    else:
+    elif not _NO_TEMPERATURE_MODEL.match(_FALLBACK_MODEL):
         _fallback_kwargs["temperature"] = float(_LLM_TEMPERATURE)
     _fallback_specs.append(("anthropic", ChatAnthropic(**_fallback_kwargs)))
 
