@@ -301,14 +301,18 @@ _DOCTYPE_ALIASES: dict[str, str] = {
     "title insurance": "Title Insurance",
     # "Title Fee Sheet" / "Smart Fee" are the NQMF submission-requirements
     # checklist's names (data/submission_documents.md, "All Transactions"
-    # row) for the title company's itemized fee sheet — the same real-world
-    # document the eligibility engine's "title invoice" category maps to
-    # (tools/doc_rules.py _eligibility_category_doc_map). Aliased onto the
-    # SAME canonical type so an LLM-generated "Title Fee Sheet"/"Smart Fee"
+    # row) for the title company's itemized fee sheet — the SAME canonical
+    # type this pipeline used to internally label "Title Invoice" before
+    # being renamed (14 Dec 2026) to its real name. Aliased onto the SAME
+    # canonical type so an LLM-generated "Title Fee Sheet"/"Smart Fee"
     # merges with (rather than duplicates) the deterministic floor doc.
-    "title fee sheet": "Title Invoice",
-    "smart fee": "Title Invoice",
-    "smartfee": "Title Invoice",
+    "title fee sheet": "Title Fee Sheet",
+    "smart fee": "Title Fee Sheet",
+    "smartfee": "Title Fee Sheet",
+    "smartfees": "Title Fee Sheet",
+    # Legacy internal name — still aliased in case anything upstream (an
+    # older cached eligibility payload, etc.) still emits it literally.
+    "title invoice": "Title Fee Sheet",
     # "Copy of EMD Check / Receipt" — submission_documents.md's purchase-
     # applicable earnest-money item. Distinct from "Verification of
     # Deposit" (asset/reserve verification, below) — this is proof the

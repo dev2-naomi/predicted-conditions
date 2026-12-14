@@ -941,7 +941,7 @@ def _eligibility_category_doc_map() -> dict[str, dict]:
              "ownership percentage in the qualifying business"],
         ),
         "title invoice": _doc(
-            "Title Invoice", "Title", "P2", "SOFT-STOP",
+            "Title Fee Sheet", "Title", "P2", "SOFT-STOP",
             ["Itemized title/closing fees from the title company",
              "Matches fees disclosed on the Closing Disclosure/Loan Estimate"],
             ["Program eligibility requires the title company's itemized invoice"],
@@ -993,7 +993,8 @@ _REQUIRED_DOCS_CATEGORY_MAP: dict[str, str] = {
     "credit_report": "Credit Report",
     "bank_statement": "Bank Statement",
     "borrowers_authorization": "Borrowers Authorization",
-    "title_invoice": "Title Invoice",
+    "title_invoice": "Title Fee Sheet",
+    "title_fee_sheet": "Title Fee Sheet",
     "non_qm_bank_statement_analysis_worksheet": "Non QM Bank Statement Analysis Worksheet",
     "business_license": "Business License",
     "profit_and_loss": "Profit and Loss",
@@ -1053,13 +1054,22 @@ def required_documents_floor(ss: dict) -> list[dict]:
                 f'outstanding (checklist label: "{label}").'
             )
 
-        docs.append(_doc(
+        floor_doc = _doc(
             doc_type, "Cross-Cutting", "P1", "HARD-STOP",
             [label],
             [f"Required by the loan's Submission Requirements checklist for "
              f"{program_name}.", status_note],
             category_ids=item.get("category_ids"),
-        ))
+        )
+        # Marks this candidate as sourced from the loan's own itemized,
+        # authoritative checklist (as opposed to a generic eligibility-
+        # category or universal floor guess) -- see apply_deterministic_
+        # rules()'s _inject() Title Fee Sheet carve-out, which exempts
+        # candidates carrying this flag from the has_title_invoice_evidence
+        # gate. Popped by _inject() before the final doc is kept, so it
+        # never reaches the API response.
+        floor_doc["_submission_checklist_authoritative"] = True
+        docs.append(floor_doc)
     return docs
 
 
@@ -1234,7 +1244,7 @@ def mandatory_docs() -> list[dict]:
         # item was absent on every single loan that should have listed it,
         # confirming the eligibility-only path alone wasn't reliably
         # surfacing it.
-        _doc("Title Invoice", "Title", "P1", "HARD-STOP",
+        _doc("Title Fee Sheet", "Title", "P1", "HARD-STOP",
              ["Itemized title/closing fees from the title company",
               "Matches fees disclosed on the Closing Disclosure/Loan Estimate"],
              ["Required for all transactions per NQMF submission requirements "
@@ -2082,7 +2092,7 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
             and flags.get("has_appraisal_rent_schedule")
         ):
             drop = True
-        elif dt == "title invoice" and not flags.get("has_title_invoice_evidence"):
+        elif dt in ("title fee sheet", "title invoice") and not flags.get("has_title_invoice_evidence"):
             drop = True
         elif dt in _CLOSING_STAGE_SUPPRESSED:
             drop = True
@@ -2179,7 +2189,10 @@ def apply_deterministic_rules(
 
     def _inject(candidates: list[dict], bypass_negative_gates: bool = False) -> None:
         for cand in candidates:
-            # Ticket 4274: Title Invoice ALWAYS goes through its own
+            # Ticket 4274: Title Fee Sheet (formerly labeled "Title
+            # Invoice" internally -- renamed to match its real NQMF name,
+            # see mandatory_docs()/_eligibility_category_doc_map's own
+            # "title invoice" entries) ALWAYS goes through its own
             # evidence check, even on the bypass_negative_gates=True path
             # below -- eligibility_required_docs()'s own "title invoice"
             # category entry (sourced from the eligibility engine's
@@ -2192,9 +2205,33 @@ def apply_deterministic_rules(
             # exception to bypass_negative_gates' own reasoning (which
             # remains correct for every other authoritative eligibility-
             # required doc type).
+            #
+            # EXCEPTION (14 Dec 2026, run 59ff001e/b15a5c00): this evidence
+            # gate does NOT apply to required_documents_floor()'s own
+            # candidates. That function's docstring is explicit that every
+            # item on the loan's own Submission Requirements checklist
+            # (required_documents_json) is "guaranteed to be floor-injected
+            # ... regardless of" this run's own guideline reasoning -- a
+            # stronger, more specific, per-loan-itemized authoritative
+            # signal than eligibility_required_docs()'s generic "minimum
+            # required document category" list (the actual source of the
+            # confirmed Ticket 4274 over-ask). Live-reproduced: a real run
+            # whose checklist marked "Title Fee Sheet or Smart Fee" as
+            # pending had the item silently vanish with zero trace in the
+            # final 32 conditions, solely because no title-fee-shaped
+            # document happened to be in the manifest yet -- exactly the
+            # scenario a document REQUEST exists to cover. Marked via the
+            # private `_submission_checklist_authoritative` key
+            # required_documents_floor() sets on its own candidates only;
+            # popped here so it never leaks into the final document
+            # request.
+            is_submission_checklist_item = cand.pop(
+                "_submission_checklist_authoritative", False
+            )
             if (
-                canon(cand.get("document_type") or "") == "title invoice"
+                canon(cand.get("document_type") or "") == "title fee sheet"
                 and not flags.get("has_title_invoice_evidence")
+                and not is_submission_checklist_item
             ):
                 continue
             # Round-5 UAT (2 Dec 2026): a second, narrow carve-out of the

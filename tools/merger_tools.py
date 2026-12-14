@@ -485,8 +485,15 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
     # tools/shared/normalize.py's request-side alias of the same names) --
     # confirmed "in the file, not linked" on 4 of 4 UAT loans, the single
     # most repeated finding in the whole report.
-    "title invoice": {
-        "title fee sheet", "smart fee", "smartfee", "title fee",
+    # Renamed from the internal-only "title invoice" to this canonical
+    # type's real NQMF name (14 Dec 2026) -- "title invoice" was never a
+    # real Task Tile or submission-requirements term, just this codebase's
+    # original guess before "Title Fee Sheet"/"Smart Fee" were confirmed
+    # against real data (see mandatory_docs()'s comment in doc_rules.py).
+    # Kept as an alias below so anything still extracted/labeled "Title
+    # Invoice" by an older path still canonicalizes correctly.
+    "title fee sheet": {
+        "title invoice", "smart fee", "smartfee", "title fee",
         # Round-6 UAT (9 Dec 2026): the real Task Tile category name on 3
         # of 4 UAT loans is the single-word, plural "SmartFees" -- this is
         # an exact-match alias set (unlike doc_rules.py's
