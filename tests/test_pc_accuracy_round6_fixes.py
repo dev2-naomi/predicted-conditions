@@ -57,7 +57,7 @@ recall misses explicitly excluded per user direction:
        a. doc_rules.py's _TITLE_INVOICE_EVIDENCE_TOKENS (substring-match
           evidence gate -- controls whether the condition is suppressed
           as already-satisfied).
-       b. merger_tools.py's _DOCTYPE_ALIASES["title invoice"] (exact-
+       b. merger_tools.py's _DOCTYPE_ALIASES["title fee sheet"] (exact-
           match alias set -- controls whether the submitted doc actually
           LINKS as the satisfying document_id).
 
@@ -210,4 +210,4 @@ class TestSmartFeesAliasForTitleInvoice:
         assert any("smartfees" in t for t in _TITLE_INVOICE_EVIDENCE_TOKENS)
 
     def test_smartfees_in_doctype_aliases(self):
-        assert "smartfees" in _DOCTYPE_ALIASES["title invoice"]
+        assert "smartfees" in _DOCTYPE_ALIASES["title fee sheet"]

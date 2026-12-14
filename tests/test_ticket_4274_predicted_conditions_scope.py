@@ -582,27 +582,28 @@ class TestTitleInvoiceGatedOnEvidence:
     def test_no_evidence_suppresses_the_unconditional_floor_ask(self):
         flags = _flags(_submitted_docs=[])
         docs = _floor_and_conditional(flags)
-        assert "Title Invoice" in _types(docs)
+        assert "Title Fee Sheet" in _types(docs)
         out, removed = apply_negative_gates(docs, flags)
-        assert "Title Invoice" not in _types(out)
-        assert "Title Invoice" in removed
+        assert "Title Fee Sheet" not in _types(out)
+        assert "Title Fee Sheet" in removed
 
     def test_real_title_invoice_on_file_is_kept(self):
         flags = _flags(_submitted_docs=[_submitted("Title Invoice")])
         docs = _floor_and_conditional(flags)
         out, removed = apply_negative_gates(docs, flags)
-        assert "Title Invoice" in _types(out)
-        assert "Title Invoice" not in removed
+        assert "Title Fee Sheet" in _types(out)
+        assert "Title Fee Sheet" not in removed
 
     def test_title_fee_sheet_alias_also_counts_as_evidence(self):
         flags = _flags(_submitted_docs=[_submitted("Title Fee Sheet")])
         docs = _floor_and_conditional(flags)
         out, _ = apply_negative_gates(docs, flags)
-        assert "Title Invoice" in _types(out)
+        assert "Title Fee Sheet" in _types(out)
 
     def test_eligibility_required_docs_bypass_path_is_not_exempt(self):
         """The real bug this ticket reported: eligibility_required_docs()
-        injects "Title Invoice" via apply_deterministic_rules' own
+        injects "Title Fee Sheet" (formerly labeled "Title Invoice"
+        internally) via apply_deterministic_rules' own
         bypass_negative_gates=True path (so authoritative eligibility-
         engine-required docs like Bank Statement/Profit and Loss aren't
         wrongly swept by broad heuristic gates), which used to skip
@@ -622,7 +623,7 @@ class TestTitleInvoiceGatedOnEvidence:
         final_docs, stats = apply_deterministic_rules(
             [], ss, canonical_fn=lambda n: n.strip().lower(),
         )
-        assert "Title Invoice" not in {d["document_type"] for d in final_docs}
+        assert "Title Fee Sheet" not in {d["document_type"] for d in final_docs}
 
     def test_eligibility_required_docs_bypass_path_still_keeps_it_with_evidence(self):
         from tools.doc_rules import apply_deterministic_rules
@@ -634,7 +635,40 @@ class TestTitleInvoiceGatedOnEvidence:
         final_docs, stats = apply_deterministic_rules(
             [], ss, canonical_fn=lambda n: n.strip().lower(),
         )
-        assert "Title Invoice" in {d["document_type"] for d in final_docs}
+        assert "Title Fee Sheet" in {d["document_type"] for d in final_docs}
+
+    def test_submission_checklist_item_bypasses_evidence_gate(self):
+        """14 Dec 2026 fix: unlike eligibility_required_docs()'s generic
+        "minimum required document category" signal (the real over-ask
+        source above), the loan's own itemized Submission Requirements
+        checklist (required_documents_json -- see
+        required_documents_floor()) is authoritative per-loan evidence in
+        its own right. A checklist item marking Title Fee Sheet "pending"
+        must still produce a condition even when nothing title-fee-shaped
+        has been submitted yet -- live-reproduced via a real run
+        (thread 59ff001e) whose checklist marked it pending yet the
+        condition silently never appeared in the final 32."""
+        from tools.doc_rules import apply_deterministic_rules
+
+        ss = _ss(
+            _submitted_docs=[],
+            _required_documents_data={
+                "program_name": "Flex Select",
+                "documents": [
+                    {"label": "Title Fee Sheet or Smart Fee",
+                     "category": "title_fee_sheet",
+                     "category_ids": [2211, 2174], "status": "pending"},
+                ],
+            },
+        )
+        final_docs, stats = apply_deterministic_rules(
+            [], ss, canonical_fn=lambda n: n.strip().lower(),
+        )
+        matches = [d for d in final_docs if d["document_type"] == "Title Fee Sheet"]
+        assert matches, "Title Fee Sheet must be asked when the loan's own checklist marks it required"
+        assert matches[0].get("category_ids") == ["2211", "2174"]
+        # The internal bypass marker must never leak into the final request.
+        assert "_submission_checklist_authoritative" not in matches[0]
 
     def test_other_eligibility_required_docs_still_bypass_normally(self):
         """Negative control: the carve-out is specific to "title invoice"
