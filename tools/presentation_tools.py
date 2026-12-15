@@ -163,10 +163,13 @@ def style_document_requests(
             - document_type: str matching an existing document_request
             - display: dict with document_heading, documentation_requirements,
               reason_for_requirement, review_notes, satisfied_requirements
-              (document_ids is stamped in automatically after merging, and
-              a presence_requirement sentence is auto-prepended as the first
-              entry of documentation_requirements -- don't bother generating
-              either of those yourself)
+              (document_ids is stamped in automatically after merging, a
+              presence_requirement sentence is auto-prepended as the first
+              entry of documentation_requirements, and a single `reasoning`
+              string -- one short plain-language paragraph explaining why
+              whatever's still open on this document remains open -- is
+              carried in automatically when one was generated -- don't
+              bother generating any of those three yourself)
     """
     s = state or {}
     final_output: dict = dict(s.get("final_output") or {})
@@ -229,6 +232,25 @@ def style_document_requests(
         # condition so the frontend can deep-link to the exact uploaded file. ---
         display["document_ids"] = dr.get("document_ids") or []
 
+        # --- Surface the single document-level reasoning covering this
+        # document's full requirements picture -- what's already confirmed
+        # AND what's still open/why -- as one short, plain-language
+        # paragraph from tools.merger_tools._llm_summarize_document_requirements
+        # (added 14 Dec 2026, revised same-day twice per explicit
+        # correction: first "it should be one reasoning object ... one
+        # paragraph explaining it for all" rather than a separate
+        # reasoning per requirement, then "make it actually summary of all
+        # inner requirements unsatisfied or not" rather than only
+        # discussing the gaps).
+        # Carried straight from the raw document_request rather than
+        # regenerated here, for the same "ground truth, not freeform LLM
+        # restyling" reason this whole block exists. Omitted entirely when
+        # the document has no open specs (fully satisfied) or generation
+        # was never attempted.
+        open_specs_reasoning = (dr.get("reasoning") or "").strip()
+        if open_specs_reasoning:
+            display["reasoning"] = open_specs_reasoning
+
         # --- Authoritative split: derive the two requirement lists directly
         # from the raw specifications / satisfied_specifications produced by
         # cross_check_satisfaction. This is the single source of truth for
@@ -268,7 +290,11 @@ def style_document_requests(
                 styled_sats.append(styled)
             display["satisfied_requirements"] = styled_sats
 
-            # Documentation requirements — only the still-unsatisfied specs.
+            # Documentation requirements — only the still-unsatisfied specs,
+            # as plain styled strings. (The explanation of why they remain
+            # open lives on display["reasoning"] above -- one combined
+            # paragraph per document, not a per-requirement field -- so
+            # these entries don't need to carry anything beyond their text.)
             styled_reqs = []
             for spec in raw_specs:
                 if isinstance(spec, dict):
