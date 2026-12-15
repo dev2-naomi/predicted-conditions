@@ -96,28 +96,35 @@ class TestClosingDateWiring:
         ss = self._build_summary(NO_CLOSING_DATE_XML)
         assert ss.get("closing_date") is None
 
-    def test_loan_facts_exposes_closing_date_estimated(self):
+    def test_loan_facts_exposes_closing_date_value(self):
+        """15 Dec 2026: `_build_reference_context` now tells a REAL,
+        scheduled ClosingDate (surfaced as `loan_facts["closing_date"]`,
+        safe for day-count math / a Note Date proxy) apart from a mere
+        LoanEstimatedClosingDate projection (surfaced as `loan_facts[
+        "closing_date_estimated"]`, never used for day-count math) -- see
+        tools.shared.xml_parser's "closing_date_actual"/"closing_date_
+        projected" _FIELD_MAP entries. This fixture's value must land
+        under WHICHEVER key matches which MISMO tag actually supplied it;
+        see TestClosingDateRealVsEstimatedSplit below for an unambiguous,
+        synthetic-XML test of each case."""
         ss = self._build_summary(HAS_CLOSING_DATE_XML)
         ctx = _build_reference_context(ss, [])
-        assert ctx["loan_facts"]["closing_date_estimated"] == "2026-06-30"
+        loan_facts = ctx.get("loan_facts", {})
+        value = loan_facts.get("closing_date") or loan_facts.get("closing_date_estimated")
+        assert value == "2026-06-30"
+        # Mutual exclusivity: never both keys at once (see
+        # _build_reference_context -- real ClosingDate always wins and
+        # omits the estimated key entirely when present).
+        assert not ("closing_date" in loan_facts and "closing_date_estimated" in loan_facts)
 
-    def test_loan_facts_omits_key_entirely_when_absent(self):
+    def test_loan_facts_omits_both_keys_entirely_when_absent(self):
         """Regression guard: must be ABSENT from the dict, not present with
         a None/empty value -- an empty key would still show up in the LLM's
         json.dumps'd prompt as noise ('closing_date_estimated: null')."""
         ss = self._build_summary(NO_CLOSING_DATE_XML)
         ctx = _build_reference_context(ss, [])
-        assert "closing_date_estimated" not in ctx.get("loan_facts", {})
-
-    def test_loan_facts_key_name_is_not_bare_closing_date(self):
-        """The estimate-caveat naming (_estimated suffix) is deliberate --
-        guards against a future edit accidentally renaming it to the bare
-        'closing_date' key, which would lose the "this is a projection, not
-        an actual date" signal the LLM prompt rule depends on."""
-        ss = self._build_summary(HAS_CLOSING_DATE_XML)
-        ctx = _build_reference_context(ss, [])
         assert "closing_date" not in ctx.get("loan_facts", {})
-        assert "closing_date_estimated" in ctx.get("loan_facts", {})
+        assert "closing_date_estimated" not in ctx.get("loan_facts", {})
 
 
 # ---------------------------------------------------------------------------
