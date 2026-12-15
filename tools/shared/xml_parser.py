@@ -357,6 +357,23 @@ _FIELD_MAP: Dict[str, List[tuple]] = {
         ("CLOSING_INFORMATION_DETAIL", "ClosingDate"),
         ("CLOSING_INFORMATION_DETAIL", "LoanEstimatedClosingDate"),
     ],
+    # 15 Dec 2026: split out of the merged "closing_date" above so callers
+    # can tell a REAL, scheduled ClosingDate apart from a mere
+    # LoanEstimatedClosingDate projection -- confirmed via a real
+    # production MISMO export (Banjara loan) that actually carries both
+    # tags with the same value, distinct from the generic local sample
+    # fixtures (which only ever populate the estimate, if either). The
+    # Note is dated at closing, so a genuine ClosingDate is a reasonable
+    # stand-in for Note Date on "within N days of Note Date" freshness
+    # specs -- see tools.merger_tools._build_reference_context's
+    # loan_facts["closing_date"] (real) vs loan_facts["closing_date_
+    # estimated"] (projection-only, never used for day-count math).
+    "closing_date_actual": [
+        ("CLOSING_INFORMATION_DETAIL", "ClosingDate"),
+    ],
+    "closing_date_projected": [
+        ("CLOSING_INFORMATION_DETAIL", "LoanEstimatedClosingDate"),
+    ],
     "property_estate_type": [
         ("PROPERTY_DETAIL", "PropertyEstateType"),
     ],
@@ -1037,6 +1054,8 @@ def _flat_loan_json_to_profile(data: Dict[str, Any]) -> Dict[str, Any]:
         "total_monthly_liabilities": None,
         "proposed_housing_expense": None,
         "closing_date": None,
+        "closing_date_actual": None,
+        "closing_date_projected": None,
         "year_built": None,
         "property_city": None,
         "property_zip": None,
@@ -1130,6 +1149,8 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
     proposed_housing_expense = _resolve_float(sections, "proposed_housing_expense")
     borrower_count_raw = _resolve_float(sections, "borrower_count_raw")
     closing_date = _resolve_str(sections, "closing_date", default=None)
+    closing_date_actual = _resolve_str(sections, "closing_date_actual", default=None)
+    closing_date_projected = _resolve_str(sections, "closing_date_projected", default=None)
 
     special_flood_hazard = _resolve_bool(sections, "special_flood_hazard")
     flood_insurance_required = _resolve_bool(sections, "flood_insurance_required")
@@ -1243,6 +1264,8 @@ def parse_mismo_xml(xml_content: str) -> Dict[str, Any]:
         "total_monthly_liabilities": total_monthly_liabilities_val,
         "proposed_housing_expense": proposed_housing_expense,
         "closing_date": closing_date,
+        "closing_date_actual": closing_date_actual,
+        "closing_date_projected": closing_date_projected,
         "housing_expenses": housing_expenses,
         "assets": assets,
         "employers": employers,
@@ -1446,6 +1469,8 @@ def xml_to_loan_profile(xml_content: str) -> Dict[str, Any]:
         "total_monthly_liabilities": parsed.get("total_monthly_liabilities"),
         "proposed_housing_expense": parsed.get("proposed_housing_expense"),
         "closing_date": parsed.get("closing_date"),
+        "closing_date_actual": parsed.get("closing_date_actual"),
+        "closing_date_projected": parsed.get("closing_date_projected"),
         "year_built": parsed.get("year_built"),
         "property_city": parsed.get("property_city"),
         "property_zip": parsed.get("property_zip"),

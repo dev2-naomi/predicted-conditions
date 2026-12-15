@@ -2475,17 +2475,22 @@ document request:
 - "If the most recent 1099 is more than 90 days from the Note Date, one of
   the following must be provided: evidence of year-to-date earnings...":
   the loan file in this pipeline is a pre-closing/underwriting snapshot and
-  never carries an actual Note Date (the Note is signed at closing, after
-  this stage) — `loan_facts` will not contain a `note_date` field, and it
-  never will for this reason. Do NOT substitute an application-signed date,
-  received date, or any other unrelated date as a stand-in for the Note
-  Date — that would produce a false "90 days" comparison. Default this spec
-  to unsatisfied/needs-review unless the borrower separately submitted one
-  of the listed YTD-evidence documents (YTD bank statements, employer YTD
-  wage printout, or a Verification of Employment with YTD income) among the
-  extracted fields — evaluate against THAT companion document if present,
-  otherwise leave unsatisfied with a reason noting the Note Date isn't
-  determinable at this stage of the file.
+  never carries a literal, signed Note Date (the Note is signed at closing,
+  after this stage) — `loan_facts` will never contain a `note_date` field
+  as such. HOWEVER, as of 15 Dec 2026, `loan_facts.closing_date` (when
+  present) IS a real, scheduled ClosingDate from the loan's own MISMO
+  export — the Note is dated at closing, so this is an acceptable stand-in
+  for the 90-day comparison; do the math against it. Do NOT substitute any
+  OTHER date (application-signed date, received date, `closing_date_
+  estimated`, etc.) as a stand-in for the Note Date — only `loan_facts.
+  closing_date` specifically is authorized for this. Default this spec to
+  unsatisfied/needs-review unless EITHER (a) `loan_facts.closing_date` is
+  present and the 90-day math against it passes, or (b) the borrower
+  separately submitted one of the listed YTD-evidence documents (YTD bank
+  statements, employer YTD wage printout, or a Verification of Employment
+  with YTD income) among the extracted fields — evaluate against THAT
+  companion document if present, otherwise leave unsatisfied with a reason
+  noting the Note Date isn't determinable at this stage of the file.
 - "Must match the income source and amount reported on the loan
   application": when reference data is provided, `loan_facts.
   income_sources_on_application` is the 1003-declared income breakdown — a
@@ -2665,7 +2670,7 @@ _REFERENCE_BLOCK_TEMPLATE = """
 ## eligibility-locked loan file)
 This block contains the authoritative borrower identity and loan facts for this
 file (e.g. borrower names, SSN, DOB, loan amount, LTV, occupancy, loan purpose,
-program, and subject property).
+program, note rate, FICO, DTI, closing date, and subject property).
 
 Use this ONLY to verify cross-document CONSISTENCY requirements — specs that ask
 whether a value on the submitted document matches the loan (for example "name
@@ -2688,13 +2693,19 @@ Rules:
   reporting as mismatched, unmatched, or "not listed" is by definition not
   satisfied and must be OMITTED from the response, never added to it with a
   discrepancy explanation as the reason.
-- `closing_date_estimated`, when present, is a PROJECTION, not an actual closing
-  or Note date — the loan has not closed yet at this stage of the file. Do NOT
-  use it for precise day-count math on document-freshness specs (e.g. "dated
-  within 30 days of closing", "VVOE within 10 business days of closing").
-  Those specs require the loan's actual closing date, which does not exist yet
-  — treat them as needs-review rather than computing a hard pass/fail against
-  this estimate.
+- `closing_date`, when present, is a REAL, scheduled closing date taken
+  directly from the loan's own MISMO export (not a projection). The Note is
+  dated at closing, so you MAY use this as a stand-in for "Note Date" on
+  document-freshness specs (e.g. "appraisal dated within 365 days of Note
+  Date", "1099 within 90 days of Note Date", "dated within 30 days of
+  closing") — do the day-count math against this value.
+- `closing_date_estimated`, when present (instead of `closing_date` — only
+  one of the two is ever given), is a PROJECTION, not an actual closing or
+  Note date — the loan has not closed yet at this stage of the file and no
+  real ClosingDate was available. Do NOT use it for precise day-count math
+  on document-freshness specs. Those specs require the loan's actual closing
+  date, which does not exist yet — treat them as needs-review rather than
+  computing a hard pass/fail against this estimate.
 {reference_json}
 """
 
@@ -4662,17 +4673,72 @@ def _build_reference_context(scenario_summary: dict, submitted_docs: list[dict])
         if val not in (None, "", [], "unknown"):
             loan_facts[key] = val
 
-    # Named "_estimated" (not "closing_date") deliberately — the loan hasn't
-    # closed yet at this stage, so this is at best a projection (the XML's
-    # LoanEstimatedClosingDate tag, when present at all), never an actual
-    # Note/closing date. Same reasoning as the 1099 "90 days from Note Date"
-    # spec above, which explicitly refuses to substitute any other date as a
-    # stand-in for a date that doesn't exist yet. Do NOT use this for precise
-    # day-count math against document-freshness specs ("within 30 days of
-    # closing", etc.) — see the reference-block prompt's caveat on this key.
-    closing_date_val = ss.get("closing_date")
-    if closing_date_val not in (None, "", [], "unknown"):
-        loan_facts["closing_date_estimated"] = closing_date_val
+    # 15 Dec 2026: generalizing the ClosingDate/Note-Date-proxy fix above to
+    # other MISMO-sourced fields that are already parsed into
+    # scenario_summary (via tools.shared.xml_parser / build_scenario_summary)
+    # but, until now, never made it into this reference block -- confirmed
+    # against real spec text in data/canonical_doc_specs.json that explicitly
+    # calls for cross-checking each one against "the loan file"/"the loan
+    # application" rather than trusting the submitted document's own number
+    # in isolation:
+    #   - note_rate: Prequal Response Form spec requires "LoanNex product
+    #     and pricing results matching the loan program, rate, and price
+    #     reflected in the loan file" -- lets that (and similar Loan
+    #     Estimate/Rate Lock Confirmation/Closing Disclosure rate-
+    #     consistency specs) be checked against the loan's actual locked
+    #     note rate instead of only the document's own self-reported rate.
+    #   - fico / dti: Credit Report's "qualifying credit score" and
+    #     threshold specs (e.g. VOE's "minimum credit score of 680", ITIN's
+    #     "maximum DTI must be 50%") are evaluated against the eligibility-
+    #     locked value that actually qualified this file -- a submitted
+    #     Credit Report showing a materially different score/DTI than what
+    #     qualified the loan is itself a real discrepancy worth surfacing,
+    #     the same category of bug as the EMD-amount backstop above.
+    # Deliberately NOT expanding further (property_type/units, loan_terms,
+    # flood, reserves, etc. are already surfaced to the document-
+    # REQUEST-GENERATION steps via build_scenario_summary's supplemental
+    # context block, or handled by doc_rules.py's derive_flags for document
+    # SELECTION) -- only adding facts with a concrete, found consistency
+    # spec backing them, consistent with this function's existing
+    # selective-not-kitchen-sink design.
+    credit = ss.get("credit", {}) or {}
+    note_rate_val = numbers.get("note_rate")
+    if note_rate_val not in (None, "", [], "unknown"):
+        loan_facts["note_rate"] = note_rate_val
+    dti_val = numbers.get("DTI")
+    if dti_val not in (None, "", [], "unknown"):
+        loan_facts["dti"] = dti_val
+    fico_val = credit.get("fico")
+    if fico_val not in (None, "", [], "unknown"):
+        loan_facts["fico"] = fico_val
+
+    # 15 Dec 2026: split into two distinct, unambiguous keys instead of one
+    # merged "closing_date" field that silently collapsed "a real scheduled
+    # ClosingDate" and "a mere LoanEstimatedClosingDate projection" into the
+    # same value (confirmed as an actual gap via a real production MISMO
+    # export -- Banjara loan -- which carries a genuine <ClosingDate> tag
+    # that this code used to treat identically to an estimate, permanently
+    # leaving "within N days of Note Date"/"within N days of closing" specs
+    # unsatisfiable even when real, usable data existed). See
+    # tools.shared.xml_parser's "closing_date_actual"/"closing_date_
+    # projected" _FIELD_MAP entries for how the two are told apart at parse
+    # time.
+    #   - loan_facts["closing_date"]: a REAL, scheduled ClosingDate from the
+    #     loan's own MISMO export. The Note is dated at closing, so this IS
+    #     safe to use as a Note Date proxy for document-freshness day-count
+    #     math (e.g. "appraisal dated within 365 days of Note Date", "1099
+    #     within 90 days of Note Date") -- see the reference-block prompt
+    #     and the 1099 Note Date instructions above.
+    #   - loan_facts["closing_date_estimated"]: unchanged from before -- a
+    #     PROJECTION only (LoanEstimatedClosingDate), present ONLY when no
+    #     real ClosingDate exists. Still never used for precise day-count
+    #     math; see the reference-block prompt's caveat on this key.
+    closing_date_actual_val = ss.get("closing_date_actual")
+    closing_date_projected_val = ss.get("closing_date_projected")
+    if closing_date_actual_val not in (None, "", [], "unknown"):
+        loan_facts["closing_date"] = closing_date_actual_val
+    elif closing_date_projected_val not in (None, "", [], "unknown"):
+        loan_facts["closing_date_estimated"] = closing_date_projected_val
 
     prop = ss.get("property", {}) or {}
     prop_clean = {

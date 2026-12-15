@@ -1358,6 +1358,17 @@ def build_scenario_summary(
         # merger_tools.py:_build_reference_context) — never treated as a firm
         # anchor for precise day-count math on document-freshness specs.
         "closing_date": supplemental.get("closing_date"),
+        # 15 Dec 2026: split out of the merged "closing_date" above --
+        # "closing_date_actual" is ONLY populated from the MISMO XML's
+        # real ClosingDate tag (never the LoanEstimatedClosingDate
+        # fallback), so callers can tell a genuine scheduled closing date
+        # apart from a mere projection. See tools.shared.xml_parser's
+        # "closing_date_actual"/"closing_date_projected" _FIELD_MAP
+        # entries and tools.merger_tools._build_reference_context, which
+        # uses this distinction to expose a Note-Date-proxy loan_facts
+        # key only when a real ClosingDate exists.
+        "closing_date_actual": supplemental.get("closing_date_actual"),
+        "closing_date_projected": supplemental.get("closing_date_projected"),
         "channel": meta.get("channel", "unknown"),
         "loan_number": meta.get("loan_number"),
         "dscr_label": meta.get("dscr"),
