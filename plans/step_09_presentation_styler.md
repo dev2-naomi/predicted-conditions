@@ -42,13 +42,15 @@ display can never misclassify a satisfied requirement as still-needed.
 
 Also as of that same date, a top-level `display["reasoning"]` string is carried in
 automatically alongside `documentation_requirements` whenever this document still has
-open (unsatisfied) requirements — ONE short (3-5 sentence) paragraph, in the same
-direct/professional "Why:"-line tone as the rest of this report (not an exhaustive
-per-field audit), that: (1) opens with WHY the document is required, (2) briefly notes
-what's already confirmed, if anything, and (3) names CONCRETE gaps in the actual
-submitted evidence (what the document shows vs. what it's missing, or that nothing was
-submitted at all) rather than a vague "doesn't fully cover what's needed" or a nitpicky
-line-by-line checklist of every missing field. It is NOT per-requirement — it covers
+open (unsatisfied) requirements — ONE VERY SHORT (2 sentences, 3 at the absolute most)
+paragraph, in the same direct/professional "Why:"-line tone as the rest of this report
+(not an exhaustive per-field audit), that: (1) opens with a brief WHY the document is
+required, and (2) briefly notes what's already confirmed, if anything, and names ONLY
+the single most important concrete gap in the actual submitted evidence (or that
+nothing was submitted at all) — not a vague "doesn't fully cover what's needed" and not
+a nitpicky line-by-line checklist of every missing field or every submitted document
+(tightened from an earlier, longer 3-5 sentence target per 15 Dec 2026 feedback that the
+summary was still running too long). It is NOT per-requirement — it covers
 everything in `documentation_requirements` (and `satisfied_requirements`) together in
 a single paragraph, not a separate explanation per bullet. It's generated earlier in
 the pipeline (`tools.merger_tools._llm_summarize_document_requirements`, during the
@@ -218,16 +220,14 @@ Styled output:
 ```
 
 (`display["reasoning"]` is carried in automatically alongside this, e.g.: "Property
-valuation is required for all mortgage lending. No Appraisal Report has been submitted
-for this loan yet, so none of this document's requirements have been confirmed —
-there's no appraised value, exhibits, or certifications on file to review against the
-loan amount, LTV/CLTV, or the rest of the file. This will stay open until an appraisal
-is submitted." — note the tone: it opens with WHY the document is needed, then gives a
-concrete (not vague) picture of what's missing, without turning into a line-by-line
-audit of every exhibit. If some specs HAD already been confirmed, it would name those
-too (e.g. "...an appraisal was submitted showing a $2.2M value as of March 2026, but it
-doesn't show the appraiser's license or that the standard 1004 form was used."). You
-don't write this yourself, it's just shown here for context.)
+valuation is required for all mortgage lending, and no Appraisal Report has been
+submitted for this loan yet. None of this document's requirements can be confirmed
+until one is provided." — note the tone: a brief WHY, then the single most important
+gap, in 2 sentences, not a line-by-line audit of every exhibit. If some specs HAD
+already been confirmed, it would name the one that still matters most instead (e.g.
+"...an appraisal was submitted showing a $2.2M value as of March 2026, but it doesn't
+show the appraiser's license, so that can't be confirmed yet."). You don't write this
+yourself, it's just shown here for context.)
 
 ## Procedure
 

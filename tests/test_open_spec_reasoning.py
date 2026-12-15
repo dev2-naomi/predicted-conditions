@@ -1,7 +1,8 @@
 """Tests for the 14 Dec 2026 document-requirements reasoning feature: every
 document_request that still has OPEN (unsatisfied) specifications gets a
-single document-level `reasoning` field -- one short (3-5 sentence),
-plain-language paragraph covering the document's FULL requirements
+single document-level `reasoning` field -- one very short (2 sentences, 3
+at the absolute most, tightened 15 Dec 2026), direct paragraph covering
+the document's FULL requirements
 picture (what's already confirmed AND what's still open/why), covering
 both genuine partial evidence (a document was submitted but some specs
 aren't satisfied by it) and zero evidence at all (nothing of this document

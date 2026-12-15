@@ -3280,36 +3280,34 @@ def _llm_check_specs(
 _DOC_REQUIREMENTS_SUMMARY_INSTRUCTIONS = """\
 You are writing the reasoning that accompanies one document's line item in
 a loan document-needs report, in the same tone as that report's "Why:" /
-"Confirm:" lines -- direct, professional, and concise, like an underwriter
-giving a quick readout, not an exhaustive line-by-line audit and not an
-overly casual explanation either.
+"Confirm:" lines -- direct, professional, and as brief as possible, like
+an underwriter giving a one-line readout, not an exhaustive audit.
 
 Below are: why this document is required, two lists of its requirements
 (CONFIRMED and STILL OPEN), and the evidence actually submitted for it (or
-confirmation that nothing was submitted). Write ONE paragraph of 3-5
-sentences that does ALL of the following, in order:
-  1. Opens with WHY this document is required — use the "Why This
-     Document Is Needed" text given below, in your own words.
-  2. Briefly notes what's already confirmed, if anything.
-  3. Explains CONCRETELY why the rest is still open — name what the
-     submitted document(s) actually show (issuer, date, amount, whatever
-     is given below), and what's missing or insufficient relative to
-     that, grounded ONLY in the evidence given below. Be specific about
-     what the extracted data does/doesn't have — don't just say "doesn't
-     fully cover what's needed" with nothing concrete behind it. If
-     nothing has been submitted at all, say that plainly and tie it back
-     to the reason this document is needed.
-Don't turn this into an exhaustive field-by-field audit — summarize the
-real, concrete gaps in a few sentences, not a checklist naming every
-single missing item one by one. Never invent a document, detail, or date
-that isn't present in the information given below.
+confirmation that nothing was submitted). Write ONE SHORT paragraph of
+ONLY 2 SENTENCES (3 at the absolute most, only if truly needed) that:
+  1. Opens with a SHORT phrase on WHY this document is required — your
+     own brief wording of "Why This Document Is Needed" below, not a
+     restatement of its full text.
+  2. In the same or very next sentence, briefly notes what's confirmed
+     (if anything) in a few words, then names the SINGLE most important
+     concrete gap in the submitted evidence (issuer, date, amount, or
+     whatever's given below) — not every gap, just the one that matters
+     most. If nothing has been submitted at all, say that plainly in a
+     few words and tie it back to why the document is needed, instead of
+     describing what a document that doesn't exist yet is missing.
 
-- Keep the tone professional, direct, and specific — matching the rest of
-  the report, not an exhaustive audit and not an overly casual explanation.
+Hard rules:
+- 2 sentences is the target; 3 is the absolute ceiling. If you have more
+  to say, cut it down to the single most important point.
+- Never list or describe multiple submitted documents one by one, and
+  never enumerate every missing field — summarize in general terms.
+- Never invent a document, detail, or date that isn't present below.
 - No filler like "In conclusion" or "It is important to note".
 
 Return ONLY a JSON object in this exact shape:
-{"reasoning": "<one 3-5 sentence paragraph: why the document is needed, what's confirmed, and concretely why the rest is still open>"}
+{"reasoning": "<2-3 sentence MAX paragraph: why it's needed, what's confirmed, and the one key gap still open>"}
 """
 
 _DOC_REQUIREMENTS_SUMMARY_VARIABLE_TEMPLATE = """\
@@ -3373,8 +3371,8 @@ def _llm_summarize_document_requirements(
     extracted_fields: dict | list[dict] | None,
     reasons_needed: list | None = None,
 ) -> str:
-    """Generate ONE short (2-4 sentence), direct/professional paragraph
-    covering a document request's FULL requirements picture — both what's
+    """Generate ONE very short (2-3 sentence MAX), direct/professional
+    paragraph covering a document request's FULL requirements picture — both what's
     already CONFIRMED (satisfied_specs) and what's STILL OPEN (open_specs,
     the ones that weren't satisfied) — in GENERAL terms rather than an
     exhaustive, nitpicky audit of every single gap. This is a single
@@ -3424,6 +3422,13 @@ def _llm_summarize_document_requirements(
          the actual submitted/extracted evidence (not pure generalities
          like "doesn't fully cover what's needed") — while still avoiding
          an exhaustive field-by-field checklist.
+      5. "can we shorten the reasoning we have the summary is still kinda
+         long lets keep it as concise as possible" (15 Dec 2026): real
+         output was running 100-160 words / 4-6 sentences despite the
+         "3-5 sentence" instruction. Tightened the target to 2 sentences
+         (3 as an absolute ceiling), and added explicit hard rules against
+         describing multiple submitted documents one by one or enumerating
+         every missing field — name only the single most important gap.
 
     Returns "" if open_specs is empty (nothing left to explain). Otherwise
     always returns a non-empty string — the LLM's paragraph, or (after one
