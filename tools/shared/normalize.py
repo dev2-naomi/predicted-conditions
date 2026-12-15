@@ -721,6 +721,16 @@ _CANONICAL_FIELDS: dict[str, Any] = {
     # default below). See assign_confidence_scores's docstring for the
     # scoring rules.
     "confidence": 0.6,
+    # Single document-level, plain-language paragraph (3-5 sentences)
+    # summarizing this document's full requirements picture -- what's
+    # already confirmed AND what's still open/why. Set by
+    # run_satisfaction_pass via tools.merger_tools._llm_summarize_
+    # document_requirements (added 14 Dec 2026) whenever the document has
+    # at least one open spec; empty string when fully satisfied or never
+    # generated. Must be listed here or normalize_document_structure's
+    # allow-list projection below silently drops it before STEP_09 (and
+    # the frontend) ever sees it.
+    "reasoning": "",
 }
 
 # Fields to silently drop (LLM sometimes adds these non-standard keys)

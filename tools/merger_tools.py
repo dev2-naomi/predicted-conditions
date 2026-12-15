@@ -2989,6 +2989,150 @@ def _reconcile_satisfied_specs(raw_items: list[dict], specs_text: list[str]) -> 
     return reconciled
 
 
+def _build_satisfaction_llm_client(timeout_s: float):
+    """Build the LLM client used for per-document-request rubric-style
+    checks (satisfaction checking, open-spec reasoning). Extracted from
+    _llm_check_specs (14 Dec 2026) so the open-spec-reasoning feature can
+    share the exact same PRIMARY_PROVIDER/model-selection logic without
+    duplicating it -- see the comments on each branch below for why each
+    override exists; they're unchanged from the original single-caller
+    version, just no longer inlined.
+
+    Same PRIMARY_PROVIDER override as agent.py's main orchestrator LLM
+    (see agent.py _USE_OPENAI_PRIMARY) -- without this, this satisfaction
+    checker silently fell back to ChatAnthropic even when the orchestrator
+    itself had been switched to OpenAI (e.g. because ANTHROPIC_API_KEY is
+    invalid/missing), making every call here raise and get swallowed by
+    the caller's except block. The caller (run_satisfaction_pass) then
+    treats EVERY spec as "not yet satisfied" -- not a crash, but a silent
+    correctness regression: conditions already met by submitted documents
+    keep showing up as still-needed. Discovered 2026-10-05 when
+    Anthropic's key was invalid during dev testing on an OpenAI-primary
+    override.
+
+    PRIMARY_PROVIDER=openrouter mirrors agent.py's _USE_OPENROUTER_PRIMARY
+    (added 2026-11-07). Without this branch, an openrouter override hit
+    the `else` (direct ChatAnthropic) branch below whenever
+    ANTHROPIC_API_KEY happened to be *set but invalid* -- the
+    `not os.environ.get("ANTHROPIC_API_KEY")` check only catches a
+    missing/empty key, not an invalid one, so this call quietly 401'd for
+    every single document request (swallowed by the caller's except) even
+    though the main orchestrator was successfully running via OpenRouter.
+    """
+    import os
+
+    _primary_provider = os.environ.get("PRIMARY_PROVIDER", "").strip().lower()
+    _use_openrouter = _primary_provider == "openrouter"
+    _use_openai = not _use_openrouter and (
+        _primary_provider == "openai" or (
+            not os.environ.get("ANTHROPIC_API_KEY") and _primary_provider != "anthropic"
+        )
+    )
+
+    if _use_openrouter:
+        from langchain_openai import ChatOpenAI
+
+        # No cheap Haiku-class model was available under the OpenRouter
+        # workspace guardrail active as of 2026-11-07 (only
+        # anthropic/claude-sonnet-5.5 was unblocked) -- reuse the main
+        # OPENROUTER_MODEL rather than hardcoding a model ID that may be
+        # blocked. Revisit once a cheaper tier is allowlisted.
+        model = os.environ.get("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.5")
+        or_kwargs: dict = {
+            "model": model,
+            "base_url": "https://openrouter.ai/api/v1",
+            "api_key": os.environ.get("OPENROUTER_API_KEY"),
+            # Explicit cap -- same bug class as agent.py's primary
+            # OpenRouter client (see OPENROUTER_MAX_TOKENS comment
+            # there): leaving max_tokens unset here defaults to the
+            # model's theoretical max (65536), which can trip
+            # OpenRouter's per-request affordability check with a 402
+            # once enough of the weekly budget is spent, even though
+            # this call's actual output (a small JSON list) never needs
+            # anywhere near that. Confirmed 2026-11-19.
+            "max_tokens": 4096,
+            "max_retries": 2,
+            "timeout": timeout_s,
+        }
+        # Same mandatory-reasoning cost issue as agent.py's primary LLM
+        # (see its OPENROUTER_REASONING_EFFORT comment) -- this call runs
+        # once per document request (x2 for co-borrower), so an unset
+        # "high" default here is a major per-run cost multiplier. Unlike
+        # the main orchestrator, this task is a bounded rubric
+        # application (not open-ended multi-step tool orchestration), so
+        # it's lower-risk to run at "low" effort -- deliberately a
+        # SEPARATE env var from the main OPENROUTER_REASONING_EFFORT
+        # (mirrors the existing OPENAI_REASONING_EFFORT vs.
+        # SATISFACTION_CHECK_OPENAI_REASONING_EFFORT split above) so
+        # tuning one doesn't silently affect the other.
+        or_effort = os.environ.get("SATISFACTION_CHECK_OPENROUTER_REASONING_EFFORT", "low")
+        if or_effort:
+            or_kwargs["reasoning_effort"] = or_effort
+        return ChatOpenAI(**or_kwargs)
+    elif _use_openai:
+        from langchain_openai import ChatOpenAI
+
+        model = os.environ.get("SATISFACTION_CHECK_OPENAI_MODEL", "gpt-5-mini")
+        oai_kwargs: dict = {"model": model, "max_retries": 2, "timeout": timeout_s}
+        # "minimal" (not "low") -- this check's job is applying an
+        # explicit, already-fully-written rubric to extracted field data,
+        # not open-ended reasoning from scratch. Lowered 2026-10-07 after
+        # finding this per-document call (run once per document request,
+        # x2 for co-borrower) was a major contributor to total run time --
+        # see agent.py's hard-deadline fix changelog for the full
+        # investigation. Reversible via this env var alone if accuracy
+        # regresses; no code change needed.
+        effort = os.environ.get("SATISFACTION_CHECK_OPENAI_REASONING_EFFORT", "minimal")
+        if effort:
+            oai_kwargs["reasoning_effort"] = effort
+        return ChatOpenAI(**oai_kwargs)
+    else:
+        from langchain_anthropic import ChatAnthropic
+
+        model = os.environ.get("SATISFACTION_CHECK_MODEL", "claude-haiku-4-5")
+        return ChatAnthropic(model=model, max_tokens=4096, max_retries=2, timeout=timeout_s)
+
+
+def _invoke_with_hard_deadline(llm, prompt: list, timeout_s: float, label: str):
+    """Invoke *llm* with *prompt*, enforcing a hard wall-clock deadline via
+    a background thread. Extracted from _llm_check_specs (14 Dec 2026) for
+    reuse by the open-spec-reasoning feature.
+
+    Unlike agent.py's main orchestrator LLM, these per-document-request
+    calls previously had NO such bound at all -- same unbounded-hang risk
+    class as the bug fixed in agent.py (2026-10-07), just in this file
+    instead. run_satisfaction_pass calls this once PER document request
+    (x2 for the co-borrower pass), so a single hung call here blocks the
+    entire satisfaction stage with no recovery. timeout= kwarg alone isn't
+    fully trustworthy (see agent.py's _invoke_with_hard_deadline docstring
+    -- the underlying SDK's own internal timeout/retry plumbing can
+    silently outlast it), so this also bounds the call with our own
+    wall-clock deadline via a background thread, exactly like agent.py's
+    fix.
+    """
+    import queue
+    import threading
+
+    _result_q: queue.Queue = queue.Queue(maxsize=1)
+
+    def _worker() -> None:
+        try:
+            _result_q.put(("ok", llm.invoke(prompt)))
+        except Exception as _e:  # noqa: BLE001 — forwarded below
+            _result_q.put(("error", _e))
+
+    threading.Thread(target=_worker, daemon=True).start()
+    try:
+        _kind, _payload = _result_q.get(timeout=timeout_s)
+    except queue.Empty:
+        raise TimeoutError(
+            f"Call exceeded hard deadline of {timeout_s:.0f}s for {label!r}"
+        ) from None
+    if _kind == "error":
+        raise _payload
+    return _payload
+
+
 def _llm_check_specs(
     doc_type: str,
     specifications: list,
@@ -3066,132 +3210,11 @@ def _llm_check_specs(
 
     logger = logging.getLogger(__name__)
 
-    # Same PRIMARY_PROVIDER override as agent.py's main orchestrator LLM
-    # (see agent.py _USE_OPENAI_PRIMARY) -- without this, this satisfaction
-    # checker silently fell back to ChatAnthropic even when the orchestrator
-    # itself had been switched to OpenAI (e.g. because ANTHROPIC_API_KEY is
-    # invalid/missing), making every call here raise and get swallowed by
-    # the except below. The caller (run_satisfaction_pass) then treats EVERY
-    # spec as "not yet satisfied" -- not a crash, but a silent correctness
-    # regression: conditions already met by submitted documents keep
-    # showing up as still-needed. Discovered 2026-10-05 when Anthropic's key
-    # was invalid during dev testing on an OpenAI-primary override.
-    #
-    # PRIMARY_PROVIDER=openrouter mirrors agent.py's _USE_OPENROUTER_PRIMARY
-    # (added 2026-11-07). Without this branch, an openrouter override hit
-    # the `else` (direct ChatAnthropic) branch below whenever
-    # ANTHROPIC_API_KEY happened to be *set but invalid* -- the
-    # `not os.environ.get("ANTHROPIC_API_KEY")` check only catches a
-    # missing/empty key, not an invalid one, so this call quietly 401'd for
-    # every single document request (swallowed by the except below) even
-    # though the main orchestrator was successfully running via OpenRouter.
-    _primary_provider = os.environ.get("PRIMARY_PROVIDER", "").strip().lower()
-    _use_openrouter = _primary_provider == "openrouter"
-    _use_openai = not _use_openrouter and (
-        _primary_provider == "openai" or (
-            not os.environ.get("ANTHROPIC_API_KEY") and _primary_provider != "anthropic"
-        )
-    )
-
-    # Per-call budget for this satisfaction check. Unlike agent.py's main
-    # orchestrator LLM, this client previously had NO timeout at all -- same
-    # unbounded-hang risk class as the bug fixed in agent.py today (2026-10-07),
-    # just in this file instead. run_satisfaction_pass calls this once PER
-    # document request (x2 for the co-borrower pass), so a single hung call
-    # here blocks the entire satisfaction stage with no recovery. timeout=
-    # kwarg alone isn't fully trustworthy (see agent.py's
-    # _invoke_with_hard_deadline docstring -- the underlying SDK's own
-    # internal timeout/retry plumbing can silently outlast it), so this also
-    # bounds the call with our own wall-clock deadline via a background
-    # thread, exactly like agent.py's fix.
     _timeout_s = float(os.environ.get("SATISFACTION_CHECK_TIMEOUT_SECONDS", "60"))
 
     try:
-        if _use_openrouter:
-            from langchain_openai import ChatOpenAI
-
-            # No cheap Haiku-class model was available under the OpenRouter
-            # workspace guardrail active as of 2026-11-07 (only
-            # anthropic/claude-sonnet-5.5 was unblocked) -- reuse the main
-            # OPENROUTER_MODEL rather than hardcoding a model ID that may be
-            # blocked. Revisit once a cheaper tier is allowlisted.
-            model = os.environ.get("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.5")
-            or_kwargs: dict = {
-                "model": model,
-                "base_url": "https://openrouter.ai/api/v1",
-                "api_key": os.environ.get("OPENROUTER_API_KEY"),
-                # Explicit cap -- same bug class as agent.py's primary
-                # OpenRouter client (see OPENROUTER_MAX_TOKENS comment
-                # there): leaving max_tokens unset here defaults to the
-                # model's theoretical max (65536), which can trip
-                # OpenRouter's per-request affordability check with a 402
-                # once enough of the weekly budget is spent, even though
-                # this call's actual output (a small JSON list) never needs
-                # anywhere near that. Confirmed 2026-11-19.
-                "max_tokens": 4096,
-                "max_retries": 2,
-                "timeout": _timeout_s,
-            }
-            # Same mandatory-reasoning cost issue as agent.py's primary LLM
-            # (see its OPENROUTER_REASONING_EFFORT comment) -- this call runs
-            # once per document request (x2 for co-borrower), so an unset
-            # "high" default here is a major per-run cost multiplier. Unlike
-            # the main orchestrator, this task is a bounded rubric
-            # application (not open-ended multi-step tool orchestration), so
-            # it's lower-risk to run at "low" effort -- deliberately a
-            # SEPARATE env var from the main OPENROUTER_REASONING_EFFORT
-            # (mirrors the existing OPENAI_REASONING_EFFORT vs.
-            # SATISFACTION_CHECK_OPENAI_REASONING_EFFORT split above) so
-            # tuning one doesn't silently affect the other.
-            or_effort = os.environ.get("SATISFACTION_CHECK_OPENROUTER_REASONING_EFFORT", "low")
-            if or_effort:
-                or_kwargs["reasoning_effort"] = or_effort
-            llm = ChatOpenAI(**or_kwargs)
-        elif _use_openai:
-            from langchain_openai import ChatOpenAI
-
-            model = os.environ.get("SATISFACTION_CHECK_OPENAI_MODEL", "gpt-5-mini")
-            oai_kwargs: dict = {"model": model, "max_retries": 2, "timeout": _timeout_s}
-            # "minimal" (not "low") -- this check's job is applying an
-            # explicit, already-fully-written rubric (_SATISFACTION_INSTRUCTIONS)
-            # to extracted field data, not open-ended reasoning from scratch.
-            # Lowered 2026-10-07 after finding this per-document call (run
-            # once per document request, x2 for co-borrower) was a major
-            # contributor to total run time -- see agent.py's hard-deadline
-            # fix changelog for the full investigation. Reversible via this
-            # env var alone if accuracy regresses; no code change needed.
-            effort = os.environ.get("SATISFACTION_CHECK_OPENAI_REASONING_EFFORT", "minimal")
-            if effort:
-                oai_kwargs["reasoning_effort"] = effort
-            llm = ChatOpenAI(**oai_kwargs)
-        else:
-            from langchain_anthropic import ChatAnthropic
-
-            model = os.environ.get("SATISFACTION_CHECK_MODEL", "claude-haiku-4-5")
-            llm = ChatAnthropic(model=model, max_tokens=4096, max_retries=2, timeout=_timeout_s)
-
-        import queue
-        import threading
-
-        _result_q: queue.Queue = queue.Queue(maxsize=1)
-
-        def _worker() -> None:
-            try:
-                _result_q.put(("ok", llm.invoke(prompt)))
-            except Exception as _e:  # noqa: BLE001 — forwarded below
-                _result_q.put(("error", _e))
-
-        threading.Thread(target=_worker, daemon=True).start()
-        try:
-            _kind, _payload = _result_q.get(timeout=_timeout_s)
-        except queue.Empty:
-            raise TimeoutError(
-                f"Satisfaction check exceeded hard deadline of {_timeout_s:.0f}s "
-                f"for doc_type={doc_type!r}"
-            ) from None
-        if _kind == "error":
-            raise _payload
-        response = _payload
+        llm = _build_satisfaction_llm_client(_timeout_s)
+        response = _invoke_with_hard_deadline(llm, prompt, _timeout_s, doc_type)
         content = response.content if hasattr(response, "content") else str(response)
 
         if "```json" in content:
@@ -3252,6 +3275,249 @@ def _llm_check_specs(
         logger.warning("LLM satisfaction check failed for %s: %s", doc_type, e)
 
     return []
+
+
+_DOC_REQUIREMENTS_SUMMARY_INSTRUCTIONS = """\
+You are writing the reasoning that accompanies one document's line item in
+a loan document-needs report, in the same tone as that report's "Why:" /
+"Confirm:" lines -- direct, professional, and concise, like an underwriter
+giving a quick readout, not an exhaustive line-by-line audit and not an
+overly casual explanation either.
+
+Below are: why this document is required, two lists of its requirements
+(CONFIRMED and STILL OPEN), and the evidence actually submitted for it (or
+confirmation that nothing was submitted). Write ONE paragraph of 3-5
+sentences that does ALL of the following, in order:
+  1. Opens with WHY this document is required — use the "Why This
+     Document Is Needed" text given below, in your own words.
+  2. Briefly notes what's already confirmed, if anything.
+  3. Explains CONCRETELY why the rest is still open — name what the
+     submitted document(s) actually show (issuer, date, amount, whatever
+     is given below), and what's missing or insufficient relative to
+     that, grounded ONLY in the evidence given below. Be specific about
+     what the extracted data does/doesn't have — don't just say "doesn't
+     fully cover what's needed" with nothing concrete behind it. If
+     nothing has been submitted at all, say that plainly and tie it back
+     to the reason this document is needed.
+Don't turn this into an exhaustive field-by-field audit — summarize the
+real, concrete gaps in a few sentences, not a checklist naming every
+single missing item one by one. Never invent a document, detail, or date
+that isn't present in the information given below.
+
+- Keep the tone professional, direct, and specific — matching the rest of
+  the report, not an exhaustive audit and not an overly casual explanation.
+- No filler like "In conclusion" or "It is important to note".
+
+Return ONLY a JSON object in this exact shape:
+{"reasoning": "<one 3-5 sentence paragraph: why the document is needed, what's confirmed, and concretely why the rest is still open>"}
+"""
+
+_DOC_REQUIREMENTS_SUMMARY_VARIABLE_TEMPLATE = """\
+## Document Type
+{doc_type}
+
+## Why This Document Is Needed
+{reasons_needed_text}
+
+## Evidence Status
+{evidence_block}
+
+## Already-Confirmed Requirements
+{satisfied_json}
+
+## Still-Open Requirements (not yet confirmed — explain why these remain open)
+{open_json}
+"""
+
+
+def _fallback_document_requirements_summary(
+    doc_type: str, satisfied_count: int, open_count: int, evidence_exists: bool,
+) -> str:
+    """Deterministic, plain-language one-paragraph fallback used ONLY when
+    the LLM call in _llm_summarize_document_requirements fails even after
+    its retry. Guarantees a document that still has open specs always ends
+    up with SOME readable reasoning instead of none. Generic on purpose
+    (there's no real evidence detail to cite without the LLM), but still
+    gives the full confirmed-vs-open picture in short, plain terms.
+    """
+    doc_label = doc_type or "this document"
+    open_plural = "requirement" if open_count == 1 else "requirements"
+    open_remain = "remains" if open_count == 1 else "remain"
+    if satisfied_count:
+        sat_plural = "requirement" if satisfied_count == 1 else "requirements"
+        has_have = "has" if satisfied_count == 1 else "have"
+        confirmed_clause = (
+            f"{satisfied_count} {sat_plural} on this item {has_have} already "
+            "been confirmed, but "
+        )
+    else:
+        confirmed_clause = "None of this item's requirements have been confirmed yet, and "
+    if evidence_exists:
+        return (
+            f"{confirmed_clause}the {doc_label} that was submitted doesn't "
+            f"fully cover what's still needed — {open_count} {open_plural} "
+            f"{open_remain} open. It will need another look, or an updated "
+            "document, before these can be checked off."
+        )
+    return (
+        f"{confirmed_clause}no {doc_label} has been submitted yet, so its "
+        f"{open_count} open {open_plural} can't be checked off yet. These "
+        "will stay open until that document is provided."
+    )
+
+
+def _llm_summarize_document_requirements(
+    doc_type: str,
+    satisfied_specs: list,
+    open_specs: list,
+    extracted_fields: dict | list[dict] | None,
+    reasons_needed: list | None = None,
+) -> str:
+    """Generate ONE short (2-4 sentence), direct/professional paragraph
+    covering a document request's FULL requirements picture — both what's
+    already CONFIRMED (satisfied_specs) and what's STILL OPEN (open_specs,
+    the ones that weren't satisfied) — in GENERAL terms rather than an
+    exhaustive, nitpicky audit of every single gap. This is a single
+    document-level reasoning (stamped onto dr["reasoning"]), not a
+    per-spec breakdown.
+
+    Added 14 Dec 2026 per user request: "under each condition that isn't
+    fully satisfied ... can you generate a short summary of those open
+    inner requirements into like a few sentences". Covers BOTH evidence
+    situations the request called out:
+      - genuine partial evidence: extracted_fields is given (same shape
+        _llm_check_specs takes — a single document's field dict, or a list
+        of field dicts when multiple physical documents of this type were
+        submitted), but one or more specs remain unsatisfied by it, and
+      - zero evidence at all: extracted_fields=None — no matching document
+        has been submitted for this request yet. Per explicit user
+        direction, this ALSO gets a real LLM call (not a canned/
+        deterministic string) so the phrasing stays natural.
+
+    Revised 14 Dec 2026 (same-day, twice):
+      1. The first version attached a separate reasoning to EVERY
+         individual open spec. Per explicit correction — "why is there a
+         reasoning for every open spec it should be one reasoning object
+         summarizing the details for every spec so one paragraph
+         explaining it for all" — this produces ONE combined paragraph per
+         document instead.
+      2. That revision then only summarized the open/unsatisfied specs.
+         Per the next correction — "make it actually summary of all inner
+         requirements unsatisfied or not" — the paragraph now covers the
+         document's FULL requirements picture (confirmed AND open
+         together), not just the gaps. Generation is still only triggered
+         when the document has at least one open spec (a fully satisfied
+         document has nothing left to summarize), but the content itself
+         now names what's already confirmed too, not only what's missing.
+      3. Correction, same day: "keep the wording like the one in this
+         sample [a pasted PREDICTED DOCUMENT NEEDS report using concise
+         'Why:'/'Confirm:' lines] ... dont be too strict just explain why
+         some items are still open." The prompt moved from a "plain
+         language for a non-technical friend" tone to that report's
+         direct, professional, underwriter-readout tone, and asked for a
+         general reason rather than an exhaustive per-field critique.
+      4. Final correction, same day: "like word it where it states why
+         its required and like say why some items are still open like say
+         the extracted docs have this missing and all that." The
+         paragraph now explicitly (a) opens with WHY the document is
+         required (from reasons_needed), and (b) names CONCRETE gaps in
+         the actual submitted/extracted evidence (not pure generalities
+         like "doesn't fully cover what's needed") — while still avoiding
+         an exhaustive field-by-field checklist.
+
+    Returns "" if open_specs is empty (nothing left to explain). Otherwise
+    always returns a non-empty string — the LLM's paragraph, or (after one
+    retry failure) a deterministic fallback
+    (_fallback_document_requirements_summary) — never raises and never
+    leaves a document with open specs without SOME reasoning.
+    """
+    import json
+    import logging
+    import os
+
+    logger = logging.getLogger(__name__)
+
+    open_text = [_spec_text(s) for s in _as_list(open_specs)]
+    if not open_text:
+        return ""
+    satisfied_text = [_spec_text(s) for s in _as_list(satisfied_specs)]
+
+    no_evidence_note = (
+        f"No documents of this type ({doc_type}) have been submitted yet "
+        "for this loan."
+    )
+    evidence_exists = False
+    if extracted_fields is None:
+        evidence_block = no_evidence_note
+    elif isinstance(extracted_fields, list):
+        ef_summary = [_summarize_fields(f) for f in extracted_fields if isinstance(f, dict)]
+        if ef_summary:
+            evidence_block = (
+                f"{len(ef_summary)} submitted document(s) of this type were found; "
+                "their extracted fields are shown below as a JSON array (one object "
+                f"per physical document):\n{json.dumps(ef_summary, indent=2, default=str)}"
+            )
+            evidence_exists = True
+        else:
+            evidence_block = no_evidence_note
+    else:
+        evidence_block = (
+            "A submitted document of this type was found; its extracted fields "
+            f"are shown below:\n{json.dumps(_summarize_fields(extracted_fields), indent=2, default=str)}"
+        )
+        evidence_exists = True
+
+    reasons_text = "; ".join(str(r) for r in _as_list(reasons_needed)) or "Not specified."
+    # Separate timeout knob from SATISFACTION_CHECK_TIMEOUT_SECONDS (shares
+    # the same client/model selection via _build_satisfaction_llm_client,
+    # but this call writes a short paragraph rather than a short structured
+    # verdict, so it's given a little more room by default).
+    _timeout_s = float(os.environ.get("OPEN_SPEC_REASONING_TIMEOUT_SECONDS", "45"))
+
+    variable_content = _DOC_REQUIREMENTS_SUMMARY_VARIABLE_TEMPLATE.format(
+        doc_type=doc_type,
+        reasons_needed_text=reasons_text,
+        evidence_block=evidence_block,
+        satisfied_json=json.dumps(satisfied_text, indent=2) if satisfied_text else "None yet.",
+        open_json=json.dumps(open_text, indent=2),
+    )
+    prompt = [
+        _with_cache_breakpoint(SystemMessage(content=_DOC_REQUIREMENTS_SUMMARY_INSTRUCTIONS)),
+        HumanMessage(content=variable_content),
+    ]
+
+    def _call_llm() -> str:
+        llm = _build_satisfaction_llm_client(_timeout_s)
+        response = _invoke_with_hard_deadline(llm, prompt, _timeout_s, doc_type)
+        content = response.content if hasattr(response, "content") else str(response)
+
+        if "```json" in content:
+            content = content.split("```json")[1].split("```")[0]
+        elif "```" in content:
+            content = content.split("```")[1].split("```")[0]
+
+        result = json.loads(content.strip())
+        if isinstance(result, dict):
+            return (result.get("reasoning") or "").strip()
+        return ""
+
+    for attempt in range(2):
+        try:
+            reasoning = _call_llm()
+            if reasoning:
+                return reasoning
+        except Exception as e:
+            logger.warning(
+                "LLM document-requirements summary failed for %s (attempt %d): %s",
+                doc_type, attempt + 1, e,
+            )
+
+    # Guaranteed coverage: if the LLM never returned usable prose (even
+    # after the retry), fall back to a short deterministic paragraph
+    # rather than leaving the document without any reasoning at all.
+    return _fallback_document_requirements_summary(
+        doc_type, len(satisfied_text), len(open_text), evidence_exists,
+    )
 
 
 def _1003_employer_names(b: dict) -> list[str]:
@@ -5745,6 +6011,16 @@ def run_satisfaction_pass(
             dr["satisfied_specifications"] = []
             dr["status"] = "needed"
             dr["document_ids"] = []
+            # 14 Dec 2026: no document of this type was submitted at all --
+            # a single document-level reasoning summarizing this document's
+            # full requirements picture (nothing confirmed, everything
+            # open) is still generated (not skipped as a cost-saving
+            # measure) per explicit user request.
+            open_specs = _as_list(dr.get("specifications", []))
+            if open_specs:
+                dr["reasoning"] = _llm_summarize_document_requirements(
+                    doc_type, [], open_specs, None, dr.get("reasons_needed"),
+                )
             continue
 
         total_checked += 1
@@ -5768,6 +6044,14 @@ def run_satisfaction_pass(
             dr["satisfied_specifications"] = []
             dr["status"] = "needed"
             dr["document_ids"] = []
+            # Same reasoning as the no-matches branch above -- a fallback-
+            # only match (e.g. a Counteroffer standing in for a Purchase
+            # Contract) is not genuine evidence for this request either.
+            open_specs = _as_list(dr.get("specifications", []))
+            if open_specs:
+                dr["reasoning"] = _llm_summarize_document_requirements(
+                    doc_type, [], open_specs, None, dr.get("reasons_needed"),
+                )
             continue
 
         # Physical UUID(s) of every matched manifest document, so the
@@ -6116,9 +6400,23 @@ def run_satisfaction_pass(
             if _spec_text(spec) not in satisfied_spec_texts
         ]
 
-        dr["specifications"] = remaining_specs
         dr["satisfied_specifications"] = satisfied_specs
         total_satisfied_specs += len(satisfied_specs)
+
+        # 14 Dec 2026: one document-level reasoning covering this
+        # document's FULL requirements picture on a document that HAS real
+        # evidence (partial-evidence case) -- grounded in the exact same
+        # extracted-fields evidence just used for the satisfaction check
+        # itself (`extracted`, computed above). Names what's already
+        # confirmed (satisfied_specs) AND explains what's still open
+        # (remaining_specs) in one paragraph, per explicit user request
+        # ("make it actually summary of all inner requirements unsatisfied
+        # or not" -- not scoped to only the gaps).
+        dr["specifications"] = remaining_specs
+        if remaining_specs:
+            dr["reasoning"] = _llm_summarize_document_requirements(
+                doc_type, satisfied_specs, remaining_specs, extracted, dr.get("reasons_needed"),
+            )
 
         # Per-spec cross-document consistency verdicts (see
         # tools.doc_rules.guideline_cross_reference_map and the companion
@@ -6394,10 +6692,16 @@ def attach_per_spec_guideline_references(docs: list[dict]) -> int:
                 new_specs.append(spec)
                 continue
             text = _spec_text(spec)
-            new_specs.append({
-                "text": text,
-                "guideline_reference": doc_lookup.get(text, doc_level_ref),
-            })
+            # Preserve any other keys already on a dict spec -- previously
+            # this rebuilt a brand-new {text, guideline_reference} dict
+            # from scratch, silently dropping any such extra field. (The
+            # document-level open-specs `reasoning` added 14 Dec 2026 lives
+            # on dr["reasoning"] directly, not per-spec, but this
+            # preservation is still the right general behavior.)
+            base = dict(spec) if isinstance(spec, dict) else {}
+            base["text"] = text
+            base["guideline_reference"] = doc_lookup.get(text, doc_level_ref)
+            new_specs.append(base)
         dr["specifications"] = new_specs
 
         new_sat = []
