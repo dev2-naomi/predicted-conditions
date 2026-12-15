@@ -34,6 +34,29 @@ Call `style_document_requests` with a list of display objects, one per document 
 }
 ```
 
+NOTE (14 Dec 2026): the final `documentation_requirements` you see in the output after
+`style_document_requests` runs is NOT what you pass in — it's deterministically rebuilt
+from the raw `specifications`/`satisfied_specifications` data (see rule #4/#11 and
+`tools/presentation_tools.py`'s "Authoritative split" comment), specifically so the
+display can never misclassify a satisfied requirement as still-needed.
+
+Also as of that same date, a top-level `display["reasoning"]` string is carried in
+automatically alongside `documentation_requirements` whenever this document still has
+open (unsatisfied) requirements — ONE short (3-5 sentence) paragraph, in the same
+direct/professional "Why:"-line tone as the rest of this report (not an exhaustive
+per-field audit), that: (1) opens with WHY the document is required, (2) briefly notes
+what's already confirmed, if anything, and (3) names CONCRETE gaps in the actual
+submitted evidence (what the document shows vs. what it's missing, or that nothing was
+submitted at all) rather than a vague "doesn't fully cover what's needed" or a nitpicky
+line-by-line checklist of every missing field. It is NOT per-requirement — it covers
+everything in `documentation_requirements` (and `satisfied_requirements`) together in
+a single paragraph, not a separate explanation per bullet. It's generated earlier in
+the pipeline (`tools.merger_tools._llm_summarize_document_requirements`, during the
+satisfaction check) from the real submitted-document evidence (or lack of it). You
+don't need to generate or touch this field — it's carried through automatically
+regardless of what you pass in your own `styled_displays` call, and is simply absent
+when the document has no open requirements.
+
 CRITICAL: The `document_type` value in each display object MUST exactly match the `document_type` in the corresponding document request from `final_output`. Do NOT invent new names, rename documents, or paraphrase. Copy the exact string. For example, if the document request says `"UCDP SSR"`, use `"UCDP SSR"` — not `"SSR/UCDP Findings"`.
 
 CRITICAL: The `document_heading` MUST be the EXACT `document_type` string from the document request. Do NOT generalize, shorten, or paraphrase headings. For example, if the document_type is `"Borrower Certification as to Business Purpose"`, the heading must be `"Borrower Certification as to Business Purpose"` — not `"Borrower Certification and Authorization"`.
@@ -193,6 +216,18 @@ Styled output:
   "satisfied_requirements": []
 }
 ```
+
+(`display["reasoning"]` is carried in automatically alongside this, e.g.: "Property
+valuation is required for all mortgage lending. No Appraisal Report has been submitted
+for this loan yet, so none of this document's requirements have been confirmed —
+there's no appraised value, exhibits, or certifications on file to review against the
+loan amount, LTV/CLTV, or the rest of the file. This will stay open until an appraisal
+is submitted." — note the tone: it opens with WHY the document is needed, then gives a
+concrete (not vague) picture of what's missing, without turning into a line-by-line
+audit of every exhibit. If some specs HAD already been confirmed, it would name those
+too (e.g. "...an appraisal was submitted showing a $2.2M value as of March 2026, but it
+doesn't show the appraiser's license or that the standard 1004 form was used."). You
+don't write this yourself, it's just shown here for context.)
 
 ## Procedure
 
