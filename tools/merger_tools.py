@@ -5545,6 +5545,62 @@ def _filter_to_subject_property(
     return [m for m in matches if _is_subject_property_doc(m, subject_address)]
 
 
+# Statuses that read as a clean/current mortgage tradeline on a credit
+# report -- see _find_credit_report_clean_mortgage_tradeline.
+_CLEAN_MORTGAGE_TRADELINE_STATUSES = {"as agreed", "paid", "current"}
+
+
+def _find_credit_report_clean_mortgage_tradeline(submitted_docs: list[dict]) -> dict | None:
+    """Return the submitted Credit Report doc if its own extracted
+    ``creditTradeLines`` show at least one Mortgage-type tradeline reported
+    clean/current (status in _CLEAN_MORTGAGE_TRADELINE_STATUSES, no
+    30/60/90-day late markers) -- else None.
+
+    Round-8 UAT (16 Dec 2026, loan 92300220661, SBIQ-4274/3967 follow-up):
+    "Verification of Mortgage" is unconditionally floored (doc_rules.py)
+    whenever the borrower's current-residence basis is "own" or
+    has_reo/is_refinance fires, with nothing checking whether the credit
+    report already documents the mortgage payment history cleanly. VOM's
+    own canonical spec text (data/canonical_doc_specs.json) literally
+    scopes the requirement to "mortgage ... payments NOT reflected on the
+    credit report" -- this helper lets run_satisfaction_pass act on that
+    qualifier when no VOM-categorized document was submitted at all.
+    Deliberately narrow: a delinquent/mixed tradeline, or no mortgage
+    tradeline at all, returns None and leaves VOM exactly as unsatisfied
+    as before.
+    """
+    for sdoc in submitted_docs:
+        name = (sdoc.get("name") or "").strip().lower()
+        dtype = (sdoc.get("doc_type") or "").strip().lower()
+        if "credit report" not in name and "credit_report" not in dtype and dtype != "credit_report":
+            continue
+        fields = sdoc.get("extracted_fields")
+        if not isinstance(fields, dict):
+            continue
+        tradelines = fields.get("creditTradeLines")
+        if not isinstance(tradelines, list):
+            continue
+        for tl in tradelines:
+            if not isinstance(tl, dict):
+                continue
+            if str(tl.get("creditTradeLineType") or "").strip().lower() != "mortgage":
+                continue
+            status = str(tl.get("status") or "").strip().lower()
+            if status not in _CLEAN_MORTGAGE_TRADELINE_STATUSES:
+                continue
+            any_late = False
+            for key in ("late30To59", "late60To89", "late90Plus"):
+                try:
+                    if float(tl.get(key) or 0) > 0:
+                        any_late = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if not any_late:
+                return sdoc
+    return None
+
+
 def run_satisfaction_pass(
     document_requests: list[dict],
     submitted_docs: list[dict],
@@ -5594,7 +5650,55 @@ def run_satisfaction_pass(
         # document_ids, regardless of what a satisfaction check might say.
         fallback_only = bool(fallback_matches) and not primary_matches
         if not matches:
+            # Round-8 UAT (16 Dec 2026, loan 92300220661, "Current Lease
+            # Agreement" showing satisfied_but_review_required with zero
+            # document_ids and every spec still open): assign_statuses()
+            # (run earlier) sets status="satisfied_but_review_required"
+            # purely off a category/alias hit against the raw inventory --
+            # it has no concept of the subject-property filter applied
+            # above. When that filter (_filter_to_subject_property) is the
+            # reason *matches* ends up empty here -- i.e. a document of
+            # the right type/category genuinely exists in the manifest but
+            # is for a different property (e.g. a lease on one of the
+            # borrower's OTHER investment properties, not the subject) --
+            # the optimistic status is stale and must be corrected the
+            # same way the fallback_only branch below already corrects
+            # its own optimistic-status case: force back to "needed" with
+            # no document_ids, so the request doesn't silently look
+            # resolved while citing no real evidence.
+            #
+            # "Verification of Mortgage" carve-out (same round-8 UAT):
+            # when no VOM-categorized document exists at all, check
+            # whether the submitted Credit Report already documents the
+            # mortgage payment history cleanly -- see
+            # _find_credit_report_clean_mortgage_tradeline's docstring.
+            if doc_type.strip().lower() == "verification of mortgage":
+                credit_report_doc = _find_credit_report_clean_mortgage_tradeline(submitted_docs)
+                if credit_report_doc is not None:
+                    cr_ids = _submitted_doc_ids(credit_report_doc)
+                    satisfied_specs = [
+                        {
+                            "specification": _spec_text(spec),
+                            "reason": (
+                                "Credit report already documents this mortgage's payment "
+                                "history as current/paid-as-agreed with no 30/60/90-day "
+                                "late markers -- satisfies the institutional verification "
+                                "this request exists to obtain; no separate VOM needed."
+                            ),
+                            "satisfied_by_document_ids": cr_ids,
+                        }
+                        for spec in _as_list(dr.get("specifications", []))
+                    ]
+                    dr["specifications"] = []
+                    dr["satisfied_specifications"] = satisfied_specs
+                    dr["status"] = "satisfied_but_review_required"
+                    dr["document_ids"] = cr_ids
+                    total_checked += 1
+                    total_satisfied_specs += len(satisfied_specs)
+                    continue
             dr["satisfied_specifications"] = []
+            dr["status"] = "needed"
+            dr["document_ids"] = []
             # 14 Dec 2026: no document of this type was submitted at all --
             # a single document-level reasoning summarizing this document's
             # full requirements picture (nothing confirmed, everything
