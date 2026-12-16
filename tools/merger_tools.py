@@ -2297,6 +2297,33 @@ if the field is entirely absent from the extracted fields (the key itself
 doesn't exist at all — not present as an empty list, not present as a
 null-stub entry, just missing outright).
 
+Concretely, a `publicRecords` field shaped like
+`[{"name": null, "status": null, "statusDate": null, "publicRecordType": null}]`
+(a single list entry where every value is null) IS the confirmed-clean case
+described above, not a partial or incomplete field — do not withhold
+satisfaction on this exact shape just because the spec's wording asks for a
+per-city search, a certification, or any other specific framing; the
+null-stub entry itself is the confirmation that the search ran and found
+nothing.
+
+INELIGIBLE-TRADELINE specs (e.g. "Credit lines on which the borrower is not
+obligated to make payments on are ineligible tradelines"): use each entry's
+`ecoa` field inside `creditTradeLines` (standard codes: "B"=Borrower,
+"C"=Co-Borrower, "J"=Joint, "U"=Undesignated, "A"=Authorized User,
+"P"=Participant, "S"=Co-signer, "M"=Maker). A tradeline is "ineligible"
+under this spec ONLY when its `ecoa` is "A" (Authorized User) or "P"
+(Participant) — the two codes that mean the borrower has no payment
+obligation on that account. If every tradeline's `ecoa` is "B", "C", "J",
+"S", or "M" (the borrower, or someone equally obligated, is on the hook for
+all of them), there are no ineligible tradelines for this spec to flag at
+all — mark it satisfied with a reason like "All N tradelines show ECOA code
+B (Borrower) or another obligated code, so none are ineligible under this
+spec." If one or more tradelines DO show "A"/"P", only mark satisfied if the
+extracted fields also show that account excluded from qualifying
+calculations; otherwise leave unsatisfied. If the `creditTradeLines` field
+is itself absent entirely, leave this spec unsatisfied — there's no basis to
+confirm either way.
+
 IMPORTANT — credit INQUIRIES specs (e.g. "must show inquiries within the most
 recent 90 days") do NOT use the confirmed-clean/empty-data exception above.
 Do NOT rely on the `inquiries`/`credit_inquiries` array's own contents to
@@ -2315,6 +2342,22 @@ data" instead of "null"/"no entries" if the inquiries array itself has no
 real entries. If `reportIssued` is missing entirely, or the report is
 stale/outside the recency policy window, leave the inquiries spec
 unsatisfied — there is no basis to confirm the 90-day window either way.
+
+BUSINESS PURPOSE / OCCUPANCY CERTIFICATION specs — on a "Borrower
+Certification as to Business Purpose" (or equivalently named Business
+Purpose & Occupancy Affidavit) document: a spec declaring "the property is,
+or will be, for commercial business or investment purpose only" and a
+SEPARATE-SOUNDING spec requiring "the property must not and cannot be
+occupied by a borrower, any member of the borrower's LLC, or any family
+member" are two halves of the exact same attestation — every genuine
+document of this type exists specifically to make BOTH statements together,
+they are not independently true or false on a real submission. If the
+extracted fields confirm the document is present, correctly categorized as
+this document type, and signed by the borrower, treat both specs the SAME
+way (both satisfied, each with its own reason citing the signature and
+document-type match) — do not apply leniency to one phrasing and strictness
+to the other just because one spec's wording more literally echoes "sign to
+declare" language.
 
 DOCUMENT-TYPE/FORM specs — e.g. "Acceptable forms: Driver's License, Passport,
 State ID, Military ID": the extracted fields object may include a
