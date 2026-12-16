@@ -29,7 +29,10 @@
       {
         "text": "Credit report must include verification of all credit references provided on the loan application",
         "condition": "loan_application_submitted=true",
-        "heading": "CREDIT REPORT"
+        "heading": "CREDIT REPORT",
+        "cross_references": [
+          "loan application (1003)"
+        ]
       },
       {
         "text": "Credit report must certify the results of public record searches for each city where the individual has resided in the last 2 years",
