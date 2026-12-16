@@ -57,6 +57,15 @@ from tools.merger_tools import (
 )
 
 _REAL_FIXTURE = Path(__file__).resolve().parent.parent / "montes_local_final_state.json"
+# Real Nick Thong production state (loan 92300220661, thread
+# bd953331-5123-42b9-b617-d8edc9f3ffcd, run
+# 060e5357-9d4f-4c9f-83cc-4478bd33d20f) -- local-only (gitignored, same
+# *_state.json pattern as montes above). Unlike montes, this loan carries a
+# real submitted Credit Report with creditTradeLines, so it's the fixture
+# that actually exercises run_satisfaction_pass's "Verification of
+# Mortgage" credit-report carve-out (round-8 UAT, SBIQ-4274/3967 follow-up)
+# through this exact plumbing-parity path.
+_THONG_FIXTURE = Path(__file__).resolve().parent.parent / "thong_local_final_state.json"
 
 
 # A small, self-contained pre-STEP_08 state -- just enough shape (two
@@ -109,12 +118,12 @@ _SYNTHETIC_PRE_STEP08_STATE: dict = {
 }
 
 
-def _load_real_pre_step08_state() -> dict:
+def _load_real_pre_step08_state(fixture_path: Path = _REAL_FIXTURE) -> dict:
     """A real post-run state, stripped back down to exactly what STEP_08
     sees on entry: module_outputs["01"]-["07"] populated, but no
     module_outputs["08"] and no final_output yet (as if STEP_08 were about
     to run for the first time)."""
-    with open(_REAL_FIXTURE) as f:
+    with open(fixture_path) as f:
         full_state = json.load(f)
 
     state = copy.deepcopy(full_state)
@@ -220,3 +229,15 @@ class TestStep08PipelineParityRealData:
 
     def test_combined_tool_matches_original_four_tool_chain(self):
         _assert_pipeline_parity(_load_real_pre_step08_state())
+
+
+@pytest.mark.skipif(not _THONG_FIXTURE.exists(), reason="requires thong_local_final_state.json fixture (local only, gitignored)")
+class TestStep08PipelineParityRealDataThong:
+    """Same parity check as TestStep08PipelineParityRealData, against the
+    real Nick Thong loan (92300220661) -- the fixture that actually has a
+    submitted Credit Report with creditTradeLines, so it exercises the
+    Verification of Mortgage credit-report carve-out through this exact
+    plumbing path, not just the deterministic merge/rank/finalize steps."""
+
+    def test_combined_tool_matches_original_four_tool_chain(self):
+        _assert_pipeline_parity(_load_real_pre_step08_state(_THONG_FIXTURE))
