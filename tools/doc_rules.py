@@ -325,6 +325,11 @@ def derive_flags(ss: dict) -> dict:
         # VOD-vs-bank-statement pattern. See
         # _has_appraisal_rent_schedule's docstring for the detection.
         "has_appraisal_rent_schedule": _has_appraisal_rent_schedule(ss),
+        # See _has_lease_evidence's module comment -- the reverse-direction
+        # counterpart to has_appraisal_rent_schedule above (drops FNMA Form
+        # 1007 when a real lease is already on file, same alternative-
+        # evidence relationship in the other direction).
+        "has_lease_evidence": _has_lease_evidence(ss),
         # Ticket 4274: "no VOR when mortgage statements or a rent-free
         # letter are in file" -- Verification of Rent is an accepted
         # ALTERNATIVE to either piece of evidence already being on file,
@@ -542,6 +547,32 @@ def _has_rent_free_letter(ss: dict) -> bool:
         name = str(sdoc.get("name") or "").strip().lower()
         dtype = str(sdoc.get("doc_type") or "").strip().lower()
         if any(tok in name or tok in dtype for tok in _RENT_FREE_LETTER_TOKENS):
+            return True
+    return False
+
+
+# Dashboard over-ask audit (17 Dec 2026, QA batch, loan 92300220661): a
+# real, submitted Current Lease Agreement already satisfied that request,
+# yet "FNMA Form 1007" still floored as its own open ask on the same
+# purchase loan. _RENT_SCHEDULE_SUPPRESSED (below) only drops the LEASE
+# side when the appraisal has its own rent schedule -- there was no
+# equivalent rule dropping the 1007 side when a real lease is already on
+# file. Per the same guideline basis already cited for
+# _RENT_SCHEDULE_SUPPRESSED (current lease OR 1007 are accepted
+# alternatives for establishing the subject property's rental income, not
+# a cumulative requirement), this closes the gap in the other direction.
+_LEASE_EVIDENCE_TOKENS = ("lease agreement", "rental agreement", "current lease")
+
+
+def _has_lease_evidence(ss: dict) -> bool:
+    """True when a real Current Lease Agreement / Rental Agreement was
+    itself submitted -- see _LEASE_EVIDENCE_TOKENS and this module's
+    _RENT_SCHEDULE_SUPPRESSED comment for the alternative-evidence
+    reasoning."""
+    for sdoc in ss.get("_submitted_docs") or []:
+        name = str(sdoc.get("name") or "").strip().lower()
+        dtype = str(sdoc.get("doc_type") or "").strip().lower()
+        if any(tok in name or tok in dtype for tok in _LEASE_EVIDENCE_TOKENS):
             return True
     return False
 
@@ -1321,10 +1352,25 @@ def conditional_docs(flags: dict) -> list[dict]:
         # borrower housing-history check, not a subject-property income
         # document) -- its own evidence-based suppression already exists
         # below (_VOR_DOCS, gated on mortgage-statement/rent-free-letter
-        # evidence, ticket 4274 AC6) and is correct as-is.
-        docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
-             ["Tenant verification and monthly rent confirmed", "Payment history if available"],
-             ["Rental income verification required for investment properties"]))
+        # evidence, ticket 4274 AC6) and is correct as-is -- UNLESS the
+        # 1003's own current-residence data already answers the housing-
+        # history question a different way (confirmed real over-ask,
+        # dashboard QA batch 17 Dec 2026, loan 92010221488: current
+        # residence basis="LivingRentFree", monthly_rent=None -- the 1003
+        # itself shows the borrower pays no rent at all, yet this
+        # unconditional block still floored "Verification of Rent"). When
+        # basis is "livingrentfree" or "own", the universal housing-
+        # history block below already injects the CORRECT alternative
+        # (Rent-Free Letter / Verification of Mortgage) from that same
+        # 1003 field -- so skip the NOO block's own VOR here rather than
+        # fight it with a contradictory ask. Only basis=="rent" (or no
+        # residence data at all, i.e. None) still falls through to this
+        # floor, matching the housing-history block's own "same canonical
+        # type either way" collapse-into-one-request behavior.
+        if flags.get("current_residence_basis") not in ("livingrentfree", "own"):
+            docs.append(_doc("Verification of Rent", "Income", "P2", "SOFT-STOP",
+                 ["Tenant verification and monthly rent confirmed", "Payment history if available"],
+                 ["Rental income verification required for investment properties"]))
         # Round-4 UAT (30 Nov 2026) dig-more item 8: "FNMA Form 1007" was
         # missing on a non-DSCR NOO loan (Flex Select, 12-month business
         # bank-statement income) -- this pipeline previously only ever
@@ -1825,6 +1871,34 @@ _DSCR_SUPPRESSED = {
     # (engine accuracy report, 17 Nov 2026, PC-02): predicted on 511 with
     # zero requirements (no document in the file, underwriter never asked).
     "irs 4506-c authorization", "4506-c", "4506c",
+    # Dashboard over-ask audit (17 Dec 2026, QA batch): initial diagnosis
+    # (loan 92010221488, Investor DSCR program) suspected "Bank Statement"
+    # itself was a DSCR over-ask, alongside the loan's own Asset Statement
+    # Reserves ask. Live E2E verification disproved this: tools/
+    # merger_tools.py's own `_DOCTYPE_ALIASES["bank statement"]` entry
+    # deliberately folds "Most Recent Asset Statement for Proof Reserves" /
+    # "Asset Statement Reserves" INTO the "Bank Statement" canonical
+    # bucket on purpose (Round-4 UAT, 30 Nov 2026) -- "Bank Statement"
+    # (schema id 502) is documented there as "the base/mandatory-for-all-
+    # loans reserves document", not an income document, in this context.
+    # Confirmed against all 8 real dashboard-batch loans: the alias merge
+    # already collapses these into a single request everywhere (no
+    # duplicate ever reaches the final document_requests list), so
+    # suppressing "bank statement" here would have wrongly deleted every
+    # DSCR loan's legitimate, universal reserves-proof requirement. Left
+    # out of this set deliberately -- see docs/overask-batch-dec17-row3-
+    # correction.md if written up, otherwise see this comment as the
+    # record of why it's absent.
+    #
+    # "Non QM Bank Statement Analysis Worksheet" IS still suppressed here:
+    # unlike "Bank Statement" it has no reserves-proof alias meaning -- it
+    # is specifically an income-from-deposits analysis worksheet, which
+    # never applies when a loan (DSCR) doesn't use bank-statement income
+    # to qualify at all. No real-loan evidence this is currently
+    # over-asked on a DSCR loan in our fixture set, but the heuristic is
+    # safe (zero legitimate DSCR use case) and matches every other entry's
+    # "no borrower income doc is ever legitimate on a DSCR loan" reasoning.
+    "non qm bank statement analysis worksheet",
     # NOTE: "Rental Income Calculations Worksheet" is deliberately NOT in
     # this set. Round-5 UAT (2 Dec 2026) showed it's an over-ask on a DSCR
     # *refinance* (loan 4: "no underwriter condition, no such worksheet in
@@ -2044,13 +2118,67 @@ _CLOSING_STAGE_SUPPRESSED = {
 }
 
 
+def _fold_reasons(target: dict, dropped: dict) -> None:
+    """Append dropped's own reasons_needed onto target in place (dedup by
+    normalized text) so a redundant ask's guideline justification isn't
+    silently lost when it's consolidated away, just no longer a second
+    open line item. Mirrors apply_deterministic_rules' own _merge_reasons
+    helper."""
+    current = target.get("reasons_needed")
+    if not isinstance(current, list):
+        current = list(current) if current else []
+        target["reasons_needed"] = current
+    seen = {" ".join(str(r).strip().lower().split()) for r in current}
+    for r in (dropped.get("reasons_needed") or []):
+        norm = " ".join(str(r).strip().lower().split())
+        if norm and norm not in seen:
+            current.append(r)
+            seen.add(norm)
+
+
+# Dashboard over-ask audit (17 Dec 2026, QA batch of 13 loans): several
+# "asked twice" patterns turned out to be two document_requests asking for
+# the exact same real-world evidence under two different document_type
+# labels, reached via two different deterministic layers that have no
+# awareness of each other (e.g. required_documents_json's own
+# "asset_statement_reserves" checklist category vs doc_rules.py's own
+# "Bank Statement" floor). Unlike the evidence-based gates above (keyed on
+# flags derived from _submitted_docs -- i.e. "has this already been
+# uploaded"), these consolidate the CANDIDATE ask list itself: even before
+# anything is submitted, the second ask is redundant because satisfying
+# the first will always satisfy the second too. Each entry maps the
+# REDUNDANT type (lowercased) to a tuple of candidate SURVIVING types it
+# may fold into, tried in order -- applied only when one of them is also
+# present among this loan's own docs (never unconditionally -- if none of
+# the survivors are actually being asked for, drop nothing).
+_CONSOLIDATE_INTO: dict[str, tuple[str, ...]] = {
+    # Row 1: VOD and Bank Statement are satisfied by the same bank
+    # statement submission (has_asset_statement, defined above, already
+    # proves this once a statement is actually on file).
+    "verification of deposit": ("bank statement",),
+    "vod": ("bank statement",),
+    "deposit verification": ("bank statement",),
+    # Row 2: data/canonical_doc_specs.json confirms "business license" and
+    # "proof self employment" share the exact same source_headings
+    # ("VERIFICATION OF SELF- EMPLOYMENT") -- a business license is one of
+    # several alternative ways to satisfy the self-employment-verification
+    # ask, not an additional requirement on top of it.
+    "business license": ("proof self employment",),
+    # Row 8: the deterministic Wage-Earner floor's own "W2 1 Year" (or its
+    # "W-2 or 1099 Tax Transcripts" sibling, when "W2 1 Year" itself isn't
+    # the one present) already covers what step_02's generic "W2" LLM ask
+    # is independently requesting under a less specific label.
+    "w2": ("w2 1 year", "w-2 or 1099 tax transcripts"),
+}
+
+
 def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], list[str]]:
     """Remove documents that shouldn't exist for this scenario.
 
     Returns (filtered_docs, removed_type_names).
     """
     removed: list[str] = []
-    out: list[dict] = []
+    stage1: list[dict] = []
     for dr in docs:
         dt = (dr.get("document_type") or "").strip().lower()
         drop = False
@@ -2092,12 +2220,75 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
             and flags.get("has_appraisal_rent_schedule")
         ):
             drop = True
+        # Dashboard over-ask audit (17 Dec 2026): "Current Lease Agreement
+        # asked next to Rental Income ('current lease or 1007')" (confirmed
+        # real on loan 92300220661: a real Current Lease Agreement was
+        # already satisfied, yet FNMA Form 1007 stayed open on the same
+        # purchase loan). See _has_lease_evidence's module comment -- same
+        # current-lease-OR-1007 alternative-evidence relationship as
+        # _RENT_SCHEDULE_SUPPRESSED just above, just the reverse direction
+        # (drop 1007 when the lease is the one already on file, instead of
+        # dropping the lease when the appraisal has its own rent schedule).
+        elif (
+            dt in ("fnma form 1007", "fnma form 1025") and flags["is_purchase"]
+            and flags.get("has_lease_evidence")
+        ):
+            drop = True
         elif dt in ("title fee sheet", "title invoice") and not flags.get("has_title_invoice_evidence"):
             drop = True
         elif dt in _CLOSING_STAGE_SUPPRESSED:
             drop = True
 
         if drop:
+            removed.append(dr.get("document_type") or dt)
+        else:
+            stage1.append(dr)
+
+    # Second pass: consolidate same-evidence duplicates (_CONSOLIDATE_INTO,
+    # above) using the stage-1 survivors only -- a redundant type never
+    # folds into a survivor that was itself just removed above.
+    out, consolidated_removed = _consolidate_duplicates(stage1)
+    removed.extend(consolidated_removed)
+    return out, removed
+
+
+def _consolidate_duplicates(docs: list[dict]) -> tuple[list[dict], list[str]]:
+    """Fold any document_request in ``docs`` whose document_type is a known
+    redundant duplicate (_CONSOLIDATE_INTO) into its surviving co-present
+    counterpart, carrying its reasons_needed along (_fold_reasons).
+
+    Pulled out as its own function (17 Dec 2026 dashboard over-ask audit)
+    because apply_negative_gates() alone isn't enough: it only ever sees
+    the LLM-merged `docs` list at the very start of
+    apply_deterministic_rules(), before mandatory_docs()/conditional_docs()/
+    derive_income_docs()/eligibility_required_docs()/
+    required_documents_floor() have injected their own candidates. Two
+    confirmed real-loan over-asks (loan 92300220957: "Business License"
+    survived next to "Proof Self Employment"; "Verification of Deposit"
+    survived next to "Bank Statement") trace to exactly this gap -- both
+    pairs are sourced from two DIFFERENT floor/injection calls that never
+    appear together in the single early apply_negative_gates() pass, so the
+    fold never had a chance to run. apply_deterministic_rules() now also
+    calls this function once more at the very end, after every injection
+    source has had its turn, so cross-source duplicates are caught too."""
+    removed: list[str] = []
+    by_type: dict[str, dict] = {}
+    for _dr in docs:
+        _k = (_dr.get("document_type") or "").strip().lower()
+        if _k and _k not in by_type:
+            by_type[_k] = _dr
+
+    out: list[dict] = []
+    for dr in docs:
+        dt = (dr.get("document_type") or "").strip().lower()
+        target = None
+        for candidate_key in _CONSOLIDATE_INTO.get(dt, ()):
+            candidate = by_type.get(candidate_key)
+            if candidate is not None and candidate is not dr:
+                target = candidate
+                break
+        if target is not None:
+            _fold_reasons(target, dr)
             removed.append(dr.get("document_type") or dt)
         else:
             out.append(dr)
@@ -2356,6 +2547,21 @@ def apply_deterministic_rules(
             else:
                 kept.append(dr)
         docs = kept
+
+    # Final cross-source consolidation pass (17 Dec 2026 dashboard over-ask
+    # audit): rerun _consolidate_duplicates() now that every injection
+    # source (LLM merge, mandatory_docs, conditional_docs,
+    # derive_income_docs, eligibility_required_docs,
+    # required_documents_floor) has had its turn -- the one inside
+    # apply_negative_gates() above only ever saw the LLM-merged docs at the
+    # very start, before any floor had injected its own candidates, so a
+    # duplicate pair sourced from two different injection calls (e.g.
+    # "Business License" from one floor, "Proof Self Employment" from
+    # another) would never have met each other until now. See
+    # _consolidate_duplicates()'s own docstring for the confirmed real-loan
+    # cases this catches.
+    docs, final_consolidated = _consolidate_duplicates(docs)
+    removed.extend(final_consolidated)
 
     stats = {
         "flags": flags,

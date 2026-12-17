@@ -645,6 +645,19 @@ def _extract_required_doc_categories(
       b. Single-field "HasXxx" missing-field flags whose name indicates a
          document-presence check (e.g. "HasCPALetter" -> "CPA Letter") —
          see ``_has_field_doc_category``.
+
+    NOTE (17 Dec 2026 dashboard over-ask audit): the "Minimum Required
+    Documents" requirement's own `expected["Bank Statement"]` key always
+    pairs with message text describing "Most Recent Asset Statement for
+    Proof Reserves" rather than literally "bank statement" -- this looks
+    like a mismatch at first glance, but it's intentional: "Bank Statement"
+    is this pipeline's canonical name for the universal reserves-proof
+    document (see tools/merger_tools.py's `_DOCTYPE_ALIASES["bank
+    statement"]`, which deliberately folds "Asset Statement Reserves" into
+    this same bucket, confirmed via Round-4 UAT 30 Nov 2026). Do NOT filter
+    or rename this key here -- verified via live E2E against 8 real loans
+    (including an Investor DSCR loan) that doing so would remove a
+    legitimate, mandatory-for-all-loans requirement.
     """
     categories: set[str] = set()
 
