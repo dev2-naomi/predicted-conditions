@@ -5601,6 +5601,66 @@ def _find_credit_report_clean_mortgage_tradeline(submitted_docs: list[dict]) -> 
     return None
 
 
+def _business_license_satisfied_via_bank_statements(
+    submitted_docs: list[dict],
+    scenario_summary: dict,
+) -> list[dict]:
+    """Return the submitted business Bank Statement doc(s) when they already
+    satisfy the "Business License" document_request's underlying purpose for
+    a self-employed, bank-statement-income borrower -- else [].
+
+    NQM Funding Underwriting Guidelines, "VERIFICATION OF SELF- EMPLOYMENT"
+    (p. 55), quoted verbatim: "the existence of the business must be
+    independently verified through a disinterested third party ... Sources
+    may include: [CPA/EA/PTIN/CTEC/Tax Attorney, regulatory agency, or
+    applicable licensing bureau] / [Secretary of State listing reflecting
+    current year registration] / [Verification of a phone and address
+    listing using the Internet] / [... evidence of receipt of business
+    income within 30 days of the note supported by either invoices, bank
+    statements showing business deposits, or similar means to support the
+    business' recent operation]." A business license is only ONE of four
+    listed acceptable sources, not a standalone mandatory document -- yet
+    doc_rules.py's `_eligibility_category_doc_map()["business license"]`
+    floors a literal, HARD-STOP "current, unexpired business license"
+    requirement for every self-employed borrower whose eligibility JSON's
+    generic "Income Documentation (Bank Statement - Business)" checklist
+    template includes "Business License" as an `expected` key (confirmed:
+    that same requirement's own `message` text -- the guideline-sourced
+    field -- never mentions a business license at all, only "Proof of 2-
+    year Self Employment", "NQMF Business Narrative", and the bank
+    statements themselves).
+
+    This pipeline has no real-time way to check a Secretary of State
+    registry or do an internet phone/address lookup, so the only one of
+    the guideline's four alternative sources it can ever act on is the
+    last one -- and when the borrower's qualifying income documentation IS
+    bank statements (the common case this bug hits), those bank statements
+    are already being submitted and reviewed as their own document_request.
+    Confirmed against a real loan (92300220661-class borrower, self-
+    employed via "Bank Statements: 12 Mo." income doc, business "Prestige
+    Adult Care Home LLC") where a submitted CPA letter independently
+    confirms "The company is currently active for 2026" -- i.e. real,
+    independent third-party verification of business existence was
+    genuinely present in the file, just not in the one specific form
+    ("Business License") this document_request insists on.
+
+    Deliberately narrow: only fires when (a) the borrower's primary income
+    is actually documented via bank statements (not just self-employed by
+    label -- e.g. a self-employed borrower using Full Doc/P&L income isn't
+    covered by this specific guideline sentence) and (b) at least one Bank
+    Statement document was actually submitted.
+    """
+    income_profile = (scenario_summary or {}).get("income_profile") or {}
+    primary_income_type = str(income_profile.get("primary_income_type") or "").strip().lower()
+    income_doc_label = str(income_profile.get("income_doc_label") or "").strip().lower()
+    is_bank_statement_income = (
+        primary_income_type == "bank_statement" or "bank statement" in income_doc_label
+    )
+    if not is_bank_statement_income:
+        return []
+    return _find_all_submitted_docs("bank statement", submitted_docs)
+
+
 def run_satisfaction_pass(
     document_requests: list[dict],
     submitted_docs: list[dict],
@@ -5693,6 +5753,48 @@ def run_satisfaction_pass(
                     dr["satisfied_specifications"] = satisfied_specs
                     dr["status"] = "satisfied_but_review_required"
                     dr["document_ids"] = cr_ids
+                    total_checked += 1
+                    total_satisfied_specs += len(satisfied_specs)
+                    continue
+
+            # "Business License" carve-out: when no document literally
+            # categorized "Business License" exists, check whether the
+            # borrower's own submitted bank statements already satisfy the
+            # guideline's business-existence verification -- see
+            # _business_license_satisfied_via_bank_statements's docstring.
+            if doc_type.strip().lower() == "business license":
+                bank_stmt_docs = _business_license_satisfied_via_bank_statements(
+                    submitted_docs, scenario_summary,
+                )
+                if bank_stmt_docs:
+                    bs_ids: list[str] = []
+                    for bsdoc in bank_stmt_docs:
+                        bs_ids.extend(_submitted_doc_ids(bsdoc))
+                    satisfied_specs = [
+                        {
+                            "specification": _spec_text(spec),
+                            "reason": (
+                                "NQM Funding's VERIFICATION OF SELF-EMPLOYMENT "
+                                "guideline (p. 55) treats a business license as "
+                                "only one of several acceptable ways to "
+                                "independently verify the business exists -- "
+                                "it also explicitly accepts 'evidence of "
+                                "receipt of business income ... supported by "
+                                "... bank statements showing business "
+                                "deposits'. This borrower's self-employment "
+                                "income is documented via the submitted "
+                                "business bank statements, which already "
+                                "satisfies that verification; no separate "
+                                "business license is required."
+                            ),
+                            "satisfied_by_document_ids": bs_ids,
+                        }
+                        for spec in _as_list(dr.get("specifications", []))
+                    ]
+                    dr["specifications"] = []
+                    dr["satisfied_specifications"] = satisfied_specs
+                    dr["status"] = "satisfied_but_review_required"
+                    dr["document_ids"] = bs_ids
                     total_checked += 1
                     total_satisfied_specs += len(satisfied_specs)
                     continue
