@@ -2236,6 +2236,37 @@ def apply_negative_gates(docs: list[dict], flags: dict) -> tuple[list[dict], lis
             drop = True
         elif dt in ("title fee sheet", "title invoice") and not flags.get("has_title_invoice_evidence"):
             drop = True
+        # Dashboard over-ask audit (17 Dec 2026, Row 7 re-review): the
+        # original fix here was a prompt-only scoping instruction in
+        # orchestrator/02_Income.md telling the LLM not to request P&L
+        # when the QUALIFYING income type is W2. Live re-verification on
+        # loan 92300221791 showed the LLM still generating a "Profit and
+        # Loss" ask post-fix, but via a DIFFERENT justification than
+        # self-employment ("Supports income stability when tax return is
+        # stale") -- the prompt wording didn't cover that path. The
+        # eligibility engine's own resolved income entry for this loan is
+        # authoritative and unambiguous: borrower_type="Wage Earner",
+        # resolved_doc="Full Doc: 12 Mo. (Limited)" -- i.e.
+        # is_self_employed_borrower is correctly False (the raw MISMO
+        # employer-level self_employed=true flag on this borrower's sole
+        # employer -- CEO/Founder, ownership_interest unspecified -- was
+        # NOT carried into the qualification determination, confirming
+        # it's a non-qualifying fact exactly like the prompt comment
+        # above already described). Added as a deterministic backstop
+        # (same pattern as every other suppression in this function)
+        # since prompt wording alone wasn't reliable here: drop any P&L
+        # ask whenever the resolved income type is plain full-doc AND no
+        # resolved entry/borrower is actually self-employed. Does not
+        # affect the legitimate "S/E Full Doc" supplement case (derive_
+        # income_docs' own full-doc + is_self_employed branch, where this
+        # flag is True) or any P&L-program loan (income_doc_type ==
+        # "p_and_l", untouched by this gate).
+        elif (
+            dt in ("profit and loss", "cpa prepared p&l letter")
+            and flags.get("income_doc_type") == "full_doc"
+            and not flags.get("is_self_employed_borrower")
+        ):
+            drop = True
         elif dt in _CLOSING_STAGE_SUPPRESSED:
             drop = True
 
