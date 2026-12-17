@@ -369,3 +369,109 @@ class TestW2FoldsIntoW2OneYear:
         out, removed = apply_negative_gates(docs, _flags())
         assert {d["document_type"] for d in out} == {"W2"}
         assert not removed
+
+
+# ---------------------------------------------------------------------------
+# Row 7 (revisited): Profit and Loss asked when the qualifying income is W2
+# ---------------------------------------------------------------------------
+# The first pass at this row (orchestrator/02_Income.md prompt scoping) was
+# necessary but not sufficient: live re-verification on loan 92300221791
+# showed the LLM still generating a "Profit and Loss" ask post-fix, via a
+# different justification than self-employment ("Supports income stability
+# when tax return is stale") that the prompt wording didn't anticipate.
+#
+# Re-investigation of the real loan's own eligibility data settled the
+# ambiguity: the resolved income entry is unambiguous --
+# borrower_type="Wage Earner", resolved_doc="Full Doc: 12 Mo. (Limited)" --
+# i.e. the eligibility engine itself does NOT consider this borrower
+# self-employed for qualification purposes, even though the loan's raw
+# MISMO employer record carries self_employed=true (CEO/Founder,
+# ownership_interest unspecified) on this borrower's sole/current/primary
+# employer. That raw flag is exactly the kind of non-qualifying,
+# employer-level fact the Step-1 scoping comment already describes -- it
+# just wasn't being reliably respected by the LLM. Added a deterministic
+# negative-gate backstop in apply_negative_gates for this.
+class TestProfitAndLossSuppressedForWageEarnerFullDoc:
+    def test_pnl_dropped_when_resolved_borrower_type_is_wage_earner(self):
+        # Mirrors loan 92300221791: raw employer self_employed=true flag,
+        # but the eligibility engine's OWN resolved entry says Wage Earner.
+        docs = [_doc("Profit and Loss"), _doc("W2 1 Year")]
+        flags = _flags(
+            income_profile={
+                "income_types": ["W2"],
+                "primary_income_type": "W2",
+                "income_doc_label": "Full Doc 1 Year",
+            },
+            employers=[{
+                "name": "Lugg Inc.", "position": "CEO / Founder",
+                "status": "Current", "classification": "Primary",
+                "self_employed": True, "ownership_interest": None,
+            }],
+            _eligibility_data={
+                "application_data": {
+                    "_all_resolved_income_entries": [{
+                        "tier": "Primary",
+                        "resolved_doc": "Full Doc: 12 Mo. (Limited)",
+                        "borrower_type": "Wage Earner",
+                        "is_primary_borrower": True,
+                    }],
+                },
+            },
+        )
+        assert flags["income_doc_type"] == "full_doc"
+        assert flags["is_self_employed_borrower"] is False
+        out, removed = apply_negative_gates(docs, flags)
+        out_types = {d["document_type"] for d in out}
+        assert "Profit and Loss" not in out_types
+        assert "W2 1 Year" in out_types
+        assert "Profit and Loss" in removed
+
+    def test_pnl_survives_for_genuinely_self_employed_full_doc_borrower(self):
+        # Sanity check the gate isn't overbroad: the legitimate "S/E Full
+        # Doc" supplement case (derive_income_docs' full-doc +
+        # is_self_employed branch) must still keep its P&L ask.
+        docs = [_doc("Profit and Loss"), _doc("Form 1040")]
+        flags = _flags(
+            income_profile={
+                "income_types": ["W2"],
+                "primary_income_type": "W2",
+                "income_doc_label": "Full Doc 1 Year",
+            },
+            _eligibility_data={
+                "application_data": {
+                    "_all_resolved_income_entries": [{
+                        "tier": "Primary",
+                        "resolved_doc": "Full Doc: 12 Mo. (Limited)",
+                        "borrower_type": "Self-Employed",
+                        "is_primary_borrower": True,
+                    }],
+                },
+            },
+        )
+        assert flags["income_doc_type"] == "full_doc"
+        assert flags["is_self_employed_borrower"] is True
+        out, removed = apply_negative_gates(docs, flags)
+        out_types = {d["document_type"] for d in out}
+        assert "Profit and Loss" in out_types
+        assert "Profit and Loss" not in removed
+
+    def test_pnl_survives_on_genuine_pnl_program_loan(self):
+        # Must not touch an actual P&L-qualified loan (income_doc_type ==
+        # "p_and_l") even if, hypothetically, no entry's borrower_type
+        # happens to say "self".
+        docs = [_doc("Profit and Loss")]
+        flags = _flags(
+            income_profile={"income_types": ["W2"]},
+            _eligibility_data={
+                "application_data": {
+                    "_all_resolved_income_entries": [{
+                        "tier": "Primary", "resolved_doc": "P&L Only (Alt Doc)",
+                        "borrower_type": "Business Owner", "is_primary_borrower": True,
+                    }],
+                },
+            },
+        )
+        assert flags["income_doc_type"] == "p_and_l"
+        out, removed = apply_negative_gates(docs, flags)
+        assert "Profit and Loss" in {d["document_type"] for d in out}
+        assert not removed
