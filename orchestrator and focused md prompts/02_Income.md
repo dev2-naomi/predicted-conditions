@@ -31,13 +31,28 @@ Condition fields (same as Module 01) plus:
 
 ## Income Logic (Deterministic)
 ### Step 1: Determine Income Type
-Use scenario_summary.income_profile plus documents present:
+Scope this to the borrower's QUALIFYING income only -- i.e. the income
+source(s) scenario_summary.income_profile actually says are being used to
+qualify the loan (primary_income_type / income_doc_label), not every
+income-adjacent fact on file. A borrower can have a self-employed flag on
+a non-qualifying employer record, or a supplemental income source (e.g.
+dividends/interest) alongside a wage job, without any of that changing
+what documentation the LOAN is actually qualifying on -- don't let those
+non-qualifying facts flip the income type determination below. Confirmed
+real over-ask (dashboard QA batch, 17 Dec 2026): two Full-Doc-1-Year
+wage-earner purchases got a "Profit and Loss" ask anyway because of a
+non-qualifying self-employment signal elsewhere on the loan.
+
+Use scenario_summary.income_profile plus documents present, for the
+QUALIFYING income source(s) only:
 - If paystubs/W2/VOE -> W2
 - If tax returns 1120/1065/1040 Sch C/E/F -> self-employed or rental
 - If bank statement income docs present -> bank_statement
 - If SSA/award letters/1099-R -> retirement
 - If leases and schedule E or rental analysis -> rental
-If mixed, generate conditions per type.
+If the qualifying income is genuinely mixed (e.g. two co-borrowers
+qualifying on two different income types), generate conditions per type --
+but a single borrower's own non-qualifying facts don't count as "mixed."
 
 ### Step 2: Consult only applicable guideline sections
 Reference only the income-related sections from guideline_section_refs.income.
@@ -66,7 +81,12 @@ AND
 - evidence is missing or indicates risk
 
 Examples:
-- If self-employed and no YTD P&L present -> request YTD P&L + business bank statements (per NQMF "SELF-EMPLOYMENT INCOME" section)
+- If the QUALIFYING income type (per Step 1, scoped to qualifying income
+  only) is self-employed and no YTD P&L present -> request YTD P&L +
+  business bank statements (per NQMF "SELF-EMPLOYMENT INCOME" section).
+  Do NOT request Profit and Loss when the qualifying income type is W2 --
+  a self-employment flag on a different, non-qualifying income source
+  doesn't make this apply.
 - If W2 and paystub missing -> request most recent paystubs + W2s (per NQMF "WAGE EARNERS" section)
 - If bank statement income and statement months incomplete -> request full consecutive set (12/24) per NQMF "BANK STATEMENT GENERAL REQUIREMENTS" + overlays
 
