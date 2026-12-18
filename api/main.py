@@ -46,6 +46,22 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/version")
+async def version():
+    """Returns the currently deployed engine's version info: the exact git
+    commit this build was deployed from, when it was deployed, and a short
+    list of the most recent commit subjects ("what changed") leading up to
+    it -- so a caller (frontend, support, QA) can tell at a glance which
+    fixes are actually live on dev vs. prod without needing repo access.
+
+    See api/version_info.py for how version_info.json is read (pulled out
+    into its own stdlib-only module so it stays unit-testable without a
+    full api.main import)."""
+    from api.version_info import load_version_info
+
+    return load_version_info()
+
+
 @app.middleware("http")
 async def api_key_middleware(request: Request, call_next):
     expected_key = os.environ.get("API_KEY", "").strip()
