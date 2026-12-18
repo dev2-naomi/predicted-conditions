@@ -34,6 +34,10 @@ jobs:
       STACK_ID: ${{ github.ref_name == 'main' && 'PredictedConditionsStack' || 'PredictedConditionsStack-Dev' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Default (1) only fetches the single pushed commit -- not enough
+          # history for version_info.json's "recent_changes" log below.
+          fetch-depth: 20
 
       - uses: actions/setup-python@v5
         with:
@@ -75,6 +79,46 @@ jobs:
         run: |
           source .venv/bin/activate
           cdk bootstrap
+
+      # Powers the new GET /version endpoint (api/main.py). git metadata
+      # isn't available inside the running Lambda -- .git is never part of
+      # the Docker image (api/Dockerfile COPYs specific paths only, no
+      # .git) -- so it's captured here, at deploy time, and shipped as a
+      # plain JSON file bundled into api/ by that same Dockerfile's
+      # `COPY api/ ./api/` line (no Dockerfile change needed). Also already
+      # covered by infra/stacks/predicted_conditions_stack.py's own
+      # `_image_source_hash()` (api/ is in `_IMAGE_SOURCE_PATHS`), so a
+      # changed commit SHA here correctly forces a fresh image build on
+      # every real deploy instead of CDK reusing a stale cached image.
+      - name: Generate version info
+        run: |
+          python3 - <<'EOF'
+          import json
+          import subprocess
+          from datetime import datetime, timezone
+
+          def git(*args: str) -> str:
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          info = {
+              "commit_sha": git("rev-parse", "HEAD"),
+              "commit_sha_short": git("rev-parse", "--short", "HEAD"),
+              "commit_message": git("log", "-1", "--format=%s"),
+              "commit_author": git("log", "-1", "--format=%an"),
+              "commit_date": git("log", "-1", "--format=%cI"),
+              "branch": "${{ github.ref_name }}",
+              "stage": "${{ env.PREDICTED_CONDITIONS_STAGE }}",
+              "deployed_at": datetime.now(timezone.utc).isoformat(),
+              # Last 15 commit subjects on this branch -- "what changes were
+              # made" leading up to this deploy, newest first.
+              "recent_changes": [
+                  line for line in git("log", "-15", "--format=%h %s").splitlines() if line
+              ],
+          }
+          with open("api/version_info.json", "w") as f:
+              json.dump(info, f, indent=2)
+          print(json.dumps(info, indent=2))
+          EOF
 
       - name: CDK deploy
         working-directory: infra
@@ -160,6 +204,8 @@ jobs:
           # secret above is only wired into the env for this reason.
           curl -sf -X POST "$API_URL/assistants/search" -H "Content-Type: application/json" -H "x-api-key: $API_KEY" -d '{}' \
             | grep -q predicted-conditions || (echo "assistants/search failed" && exit 1)
+          curl -sf "$API_URL/version" -H "x-api-key: $API_KEY" \
+            | grep -q "$(git rev-parse HEAD)" || (echo "version endpoint failed or commit_sha mismatch" && exit 1)
 
       - name: Show stack outputs
         run: cat cdk-outputs.json | tee -a "$GITHUB_STEP_SUMMARY"
