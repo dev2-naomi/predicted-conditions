@@ -67,3 +67,118 @@ class TestLoadVersionInfo:
 
         assert VERSION_INFO_PATH.name == "version_info.json"
         assert VERSION_INFO_PATH.parent == REPO_DIR / "api"
+
+
+# ---------------------------------------------------------------------------
+# scripts/generate_version_info.py -- builds the technical summary written to
+# api/version_info.json at deploy time (parsing + rollup only; the git calls
+# are exercised by the real deploy's "Generate version info" step).
+# ---------------------------------------------------------------------------
+sys.path.insert(0, str(REPO_DIR / "scripts"))
+
+import generate_version_info as gvi  # noqa: E402
+
+_F = "\x1f"
+_R = "\x1e"
+
+
+def _meta_record(sha, short, subject, author, date, body):
+    return _F.join([sha, short, subject, author, date, body]) + _R
+
+
+class TestParseMeta:
+    def test_parses_records_and_preserves_multiline_body(self):
+        text = _meta_record("a" * 40, "aaaaaaa", "fix: x", "Ann", "2026-12-18T10:00:00+08:00",
+                            "Line one.\n\nLine two of the why.\n") + "\n" + _meta_record(
+                            "b" * 40, "bbbbbbb", "feat: y", "Bob", "2026-12-17T10:00:00+08:00", "")
+        commits = gvi.parse_meta(text)
+        assert [c["sha_short"] for c in commits] == ["aaaaaaa", "bbbbbbb"]
+        assert commits[0]["subject"] == "fix: x"
+        assert "Line two of the why." in commits[0]["body"]
+        assert commits[1]["body"] == ""
+
+    def test_truncates_pathologically_long_body(self):
+        big = "x" * (gvi._MAX_BODY_CHARS + 500)
+        commits = gvi.parse_meta(_meta_record("c" * 40, "ccccccc", "s", "a", "d", big))
+        assert commits[0]["body"].endswith("... [truncated]")
+        assert len(commits[0]["body"]) < gvi._MAX_BODY_CHARS + 50
+
+
+class TestParseNumstat:
+    def test_groups_files_under_each_commit(self):
+        text = (
+            "@@COMMIT@@" + "a" * 40 + "\n"
+            "10\t2\ttools/doc_rules.py\n"
+            "5\t0\ttests/test_x.py\n"
+            "\n"
+            "@@COMMIT@@" + "b" * 40 + "\n"
+            "-\t-\tdocs/diagram.png\n"
+        )
+        by_sha = gvi.parse_numstat(text)
+        assert by_sha["a" * 40] == [
+            {"path": "tools/doc_rules.py", "insertions": 10, "deletions": 2},
+            {"path": "tests/test_x.py", "insertions": 5, "deletions": 0},
+        ]
+        # Binary files are kept (0/0), not dropped.
+        assert by_sha["b" * 40] == [{"path": "docs/diagram.png", "insertions": 0, "deletions": 0}]
+
+
+class TestNormalizePathAndArea:
+    def test_plain_path_unchanged(self):
+        assert gvi._normalize_path("tools/x.py") == "tools/x.py"
+
+    def test_brace_rename_resolves_to_new_path(self):
+        assert gvi._normalize_path("tools/{old => new}/x.py") == "tools/new/x.py"
+
+    def test_plain_rename_resolves_to_new_path(self):
+        assert gvi._normalize_path("old/a.py => new/a.py") == "new/a.py"
+
+    def test_area_is_top_level_dir_or_root(self):
+        assert gvi._area_of("api/main.py") == "api"
+        assert gvi._area_of("README.md") == "(root)"
+        assert gvi._area_of("{old => new}/z.py") == "new"
+
+
+class TestBuildVersionInfo:
+    def _commits(self):
+        return [
+            {"sha": "1" * 40, "sha_short": "1111111", "subject": "feat: new endpoint",
+             "author": "Anton", "date": "2026-12-19T09:00:00+08:00", "body": "why"},
+            {"sha": "2" * 40, "sha_short": "2222222", "subject": "Merge branch 'x'",
+             "author": "Anton", "date": "2026-12-18T09:00:00+08:00", "body": ""},
+        ]
+
+    def test_summary_rollup_and_head_identity(self):
+        files = {
+            "1" * 40: [
+                {"path": "api/main.py", "insertions": 16, "deletions": 0},
+                {"path": "tests/test_v.py", "insertions": 69, "deletions": 0},
+            ],
+            "2" * 40: [{"path": "api/main.py", "insertions": 3, "deletions": 1}],
+        }
+        info = gvi.build_version_info(
+            commits=self._commits(), files_by_sha=files, commit_sha="1" * 40,
+            branch="dev", stage="dev", deployed_at="2026-12-19T01:00:00+00:00",
+            commit_date="2026-12-19T09:00:00+08:00",
+        )
+        assert info["commit_sha"] == "1" * 40
+        assert info["commit_sha_short"] == "1111111"
+        assert info["commit_message"] == "feat: new endpoint"
+        s = info["summary"]
+        assert s["commits_in_window"] == 2
+        assert s["unique_files_touched"] == 2
+        # churn is summed across commits (api/main.py counted twice)
+        assert s["insertions_total"] == 16 + 69 + 3
+        assert s["deletions_total"] == 1
+        assert s["areas"] == {"api": 1, "tests": 1}
+
+    def test_merge_commit_flagged_and_body_kept(self):
+        info = gvi.build_version_info(
+            commits=self._commits(), files_by_sha={}, commit_sha="1" * 40,
+            branch="dev", stage="dev", deployed_at="t", commit_date="d",
+        )
+        head, merge = info["recent_changes"]
+        assert head["body"] == "why"
+        assert head["merge"] is False
+        assert merge["merge"] is True
+        assert merge["files"] == []
