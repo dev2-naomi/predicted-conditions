@@ -91,34 +91,15 @@ jobs:
       # changed commit SHA here correctly forces a fresh image build on
       # every real deploy instead of CDK reusing a stale cached image.
       - name: Generate version info
+        env:
+          BRANCH: ${{ github.ref_name }}
+          STAGE: ${{ env.PREDICTED_CONDITIONS_STAGE }}
         run: |
-          python3 - <<'EOF'
-          import json
-          import subprocess
-          from datetime import datetime, timezone
-
-          def git(*args: str) -> str:
-              return subprocess.check_output(["git", *args], text=True).strip()
-
-          info = {
-              "commit_sha": git("rev-parse", "HEAD"),
-              "commit_sha_short": git("rev-parse", "--short", "HEAD"),
-              "commit_message": git("log", "-1", "--format=%s"),
-              "commit_author": git("log", "-1", "--format=%an"),
-              "commit_date": git("log", "-1", "--format=%cI"),
-              "branch": "${{ github.ref_name }}",
-              "stage": "${{ env.PREDICTED_CONDITIONS_STAGE }}",
-              "deployed_at": datetime.now(timezone.utc).isoformat(),
-              # Last 15 commit subjects on this branch -- "what changes were
-              # made" leading up to this deploy, newest first.
-              "recent_changes": [
-                  line for line in git("log", "-15", "--format=%h %s").splitlines() if line
-              ],
-          }
-          with open("api/version_info.json", "w") as f:
-              json.dump(info, f, indent=2)
-          print(json.dumps(info, indent=2))
-          EOF
+          python3 scripts/generate_version_info.py \
+            --output api/version_info.json \
+            --count 15 \
+            --branch "$BRANCH" \
+            --stage "$STAGE"
 
       - name: CDK deploy
         working-directory: infra
