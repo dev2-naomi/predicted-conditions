@@ -5578,8 +5578,9 @@ def run_satisfaction_pass(
                     dr["status"] = "satisfied_but_review_required"
                     dr["document_ids"] = app_ids
                     open_specs = _as_list(dr.get("specifications", []))
-                    if open_specs:
-                        dr["reasoning"] = _llm_summarize_document_requirements(
+                    _summarize_fn = globals().get("_llm_summarize_document_requirements")
+                    if open_specs and callable(_summarize_fn):
+                        dr["reasoning"] = _summarize_fn(
                             doc_type, [], open_specs, None, dr.get("reasons_needed"),
                         )
                     continue
