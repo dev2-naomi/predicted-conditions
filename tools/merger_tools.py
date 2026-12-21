@@ -2411,16 +2411,30 @@ extracted fields) — fuzzy-match leniently (abbreviations, punctuation,
 suffixes like "CORP"/"INC"/"NA" don't need to match exactly; "ROCKET MTG"
 satisfies "Rocket Mortgage"). Mark satisfied ONLY if the credit report's own
 tradeline data actually contains real (non-null) lender names that you can
-compare against — and at least the majority of the declared holders are
-found among them — with a reason like "Credit references verified — N of M
+compare against — AND ALL declared liability holders (M of M, 100%) are
+found among them — with a reason like "Credit references verified — all M
 declared liability holders (e.g. Rocket Mortgage, Onity Mortgage) are
-confirmed present on the report's own tradelines." If the credit report's
-tradeline fields are null/empty/placeholder-only (no real lender names
-extracted at all), there is nothing to compare against — leave the spec
-unsatisfied; do NOT apply the confirmed-clean/empty-data exception here,
-since this spec asks you to VERIFY specific named references are present,
-not to confirm an adverse-item section is empty. Likewise leave it
-unsatisfied if `liability_holders_on_application` isn't provided at all.
+confirmed present on the report's own tradelines." A partial or majority
+match (e.g. 3 of 4, or 5 of 6) is NOT sufficient: if even ONE declared
+liability holder on the loan application is missing from the credit report's
+tradelines, leave the spec UNSATISFIED. If the credit report's tradeline
+fields are null/empty/placeholder-only (no real lender names extracted at
+all), there is nothing to compare against — leave the spec unsatisfied; do
+NOT apply the confirmed-clean/empty-data exception here, since this spec
+asks you to VERIFY specific named references are present, not to confirm an
+adverse-item section is empty. Likewise leave it unsatisfied if
+`liability_holders_on_application` isn't provided at all.
+
+FLOOD ZONE / SFHA specs — e.g. "Flood insurance is required when property is
+located in a Special Flood Hazard Area (SFHA), Coastal Barrier System
+(CBRS), or Otherwise Protected Area (OPA)" or "Appraisal report must
+accurately reflect the flood zone": Flood Certification / Flood Hazard
+Determination extracted metadata typically does NOT include a flood-zone or
+SFHA indicator field. NEVER assume or infer that the property is "not in a
+Special Flood Hazard Area" merely because no flood zone or SFHA value appears
+in the metadata. If the expected flood-zone / SFHA / CBRS / OPA determination
+value is not explicitly present in the extracted fields, default to marking
+the spec UNSATISFIED so downstream OCR review can inspect the document.
 
 BUSINESS-OWNERSHIP / CPA LETTER specs — e.g. "Ownership must be documented
 via CPA letter, Operating Agreement, or equivalent", "Must verify borrower
@@ -4192,6 +4206,149 @@ def _apply_flood_hazard_determination_backstop(
             already.add(text)
 
 
+_CREDITOR_STOP_TOKENS = frozenset({
+    "inc", "llc", "llp", "lp", "corp", "corporation", "co", "company",
+    "na", "fsb", "bank", "bk", "mortgage", "mtg", "financial", "fin",
+    "services", "service", "svc", "svcin", "serv", "servicing",
+    "credit", "union", "cu", "auto", "automotive", "loan", "loans",
+    "lending", "group", "usa", "us", "card", "hl", "lt", "of", "the",
+    "and", "a", "i",
+})
+
+
+def _creditor_core_tokens(name: str) -> list[str]:
+    raw = re.findall(r"[a-z0-9]+", (name or "").lower())
+    core = [t for t in raw if t not in _CREDITOR_STOP_TOKENS and len(t) > 1]
+    return core if core else raw
+
+
+def _creditor_matches_any_lender(holder: str, lender_names: list[str]) -> bool:
+    """Leniently match a 1003 liability holder against credit-report tradeline
+    lender names without matching purely on generic words like 'mortgage'."""
+    h_tokens = _creditor_core_tokens(holder)
+    if not h_tokens:
+        return False
+    h_joined = "".join(h_tokens)
+    for lender in lender_names:
+        l_raw = re.findall(r"[a-z0-9]+", (lender or "").lower())
+        if not l_raw:
+            continue
+        l_set = set(l_raw)
+        l_joined = "".join(l_raw)
+        if all(
+            (ht in l_set)
+            or (len(ht) >= 4 and any(lt.startswith(ht) or ht.startswith(lt) for lt in l_raw if len(lt) >= 4))
+            for ht in h_tokens
+        ):
+            return True
+        if len(h_joined) >= 3 and h_joined in l_joined:
+            return True
+    return False
+
+
+def _guard_credit_references_all_verified(
+    doc_type: str,
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+    reference_context: dict | None,
+) -> None:
+    """Ensure Credit Report 'verification of all credit references provided on
+    the loan application' is ONLY satisfied when ALL declared liability holders
+    (100%, not merely a majority) appear in the credit report's tradeline
+    lenders. Mutates satisfied_specs in place."""
+    if _canonical_doc_type(doc_type) != "credit report":
+        return
+    if not any("credit reference" in (s.get("specification") or "").lower() for s in satisfied_specs):
+        return
+
+    holders = (
+        ((reference_context or {}).get("loan_facts") or {}).get("liability_holders_on_application")
+        or []
+    )
+    lenders: list[str] = []
+    for f in all_fields:
+        if not isinstance(f, dict):
+            continue
+        for tl in _as_list(f.get("creditTradeLines")):
+            if not isinstance(tl, dict):
+                continue
+            lender_obj = tl.get("lender")
+            lname = lender_obj.get("name") if isinstance(lender_obj, dict) else lender_obj
+            if not lname:
+                lname = tl.get("lenderName") or tl.get("creditor") or tl.get("accountName")
+            if isinstance(lname, str) and lname.strip():
+                lenders.append(lname.strip())
+
+    all_matched = bool(holders) and bool(lenders) and all(
+        _creditor_matches_any_lender(h, lenders) for h in holders
+    )
+    if not all_matched:
+        satisfied_specs[:] = [
+            s for s in satisfied_specs
+            if "credit reference" not in (s.get("specification") or "").lower()
+        ]
+
+
+_FLOOD_ZONE_FIELD_KEY_TOKENS = (
+    "floodzone",
+    "sfha",
+    "specialfloodhazard",
+    "isinfloodzone",
+    "infloodzone",
+    "floodhazardzone",
+    "floodarea",
+    "femazone",
+    "cbrs",
+    "opa",
+)
+
+_FLOOD_ZONE_SPEC_KEYWORDS = (
+    "special flood hazard",
+    "sfha",
+    "coastal barrier",
+    "cbrs",
+    "otherwise protected area",
+    "flood zone",
+    "flood insurance is required",
+)
+
+
+def _has_explicit_flood_zone_metadata(obj: Any) -> bool:
+    """Return True iff *obj* contains a non-empty flood-zone / SFHA / CBRS /
+    OPA determination field in its extracted metadata."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            k_norm = re.sub(r"[^a-z0-9]", "", str(k).lower())
+            if any(tok in k_norm for tok in _FLOOD_ZONE_FIELD_KEY_TOKENS):
+                if v not in (None, "", [], {}, "unknown", "N/A", "n/a"):
+                    return True
+            if _has_explicit_flood_zone_metadata(v):
+                return True
+    elif isinstance(obj, list):
+        return any(_has_explicit_flood_zone_metadata(item) for item in obj)
+    return False
+
+
+def _guard_flood_zone_metadata_required(
+    doc_type: str,
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+) -> None:
+    """Prevent Flood Hazard Determination SFHA / flood-zone specs from being
+    falsely marked satisfied when the document's extracted metadata does not
+    actually carry a flood-zone / SFHA determination value (absence of a flood
+    zone field must default to unsatisfied, never 'not in SFHA'). Mutates
+    satisfied_specs in place."""
+    if _canonical_doc_type(doc_type) != "flood hazard determination":
+        return
+    if _has_explicit_flood_zone_metadata(all_fields):
+        return
+    satisfied_specs[:] = [
+        s for s in satisfied_specs
+        if not any(kw in (s.get("specification") or "").lower() for kw in _FLOOD_ZONE_SPEC_KEYWORDS)
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Deterministic backstop for 2 real-field-backed Bank Statement specs
 # (ticket 4276 AC3/AC4 follow-up, 25 Nov 2026) — built on top of
@@ -5851,6 +6008,18 @@ def run_satisfaction_pass(
         # AC1/AC9/PC-05).
         _apply_flood_hazard_determination_backstop(
             doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
+        )
+        # Deterministic guards against two false-positive satisfaction patterns:
+        # (1) Credit Report 'all credit references' must verify 100% of
+        #     1003 liability holders (not just a majority);
+        # (2) Flood Hazard Determination SFHA / flood-zone specs must remain
+        #     unsatisfied when flood-zone metadata is absent (never assume
+        #     'not in SFHA').
+        _guard_credit_references_all_verified(
+            doc_type, satisfied_specs, all_fields, reference_context,
+        )
+        _guard_flood_zone_metadata_required(
+            doc_type, satisfied_specs, all_fields,
         )
         # Deterministic backstop for 2 real-field-backed Bank Statement
         # specs (duration + same-account) — see
