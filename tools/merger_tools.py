@@ -5547,6 +5547,37 @@ def _filter_to_subject_property(
 
 # Statuses that read as a clean/current mortgage tradeline on a credit
 # report -- see _find_credit_report_clean_mortgage_tradeline.
+def _find_appraisal_report_docs(submitted_docs: list[dict]) -> list[dict]:
+    """Return submitted Appraisal Report docs (excluding delivery confirmations,
+    invoices, reviews, etc.) for the Rental Income / FNMA Form 1007 fallback
+    link.
+
+    Form 1007 (Single Family Comparable Rent Schedule) is frequently bundled
+    inside the multi-page Appraisal Report PDF without a separate manifest
+    entry or rent-schedule metadata field. Linking the Appraisal Report's
+    document_ids when no standalone Lease / 1007 is present lets the UI and
+    downstream OCR Auditor inspect the appraisal for the embedded 1007.
+    """
+    matched: list[dict] = []
+    for sdoc in submitted_docs:
+        name = (sdoc.get("name") or "").strip().lower()
+        dtype = (sdoc.get("doc_type") or "").strip().lower()
+        if (
+            "appraisal report" in name
+            or dtype in ("appraisal_report", "appraisal report")
+        ):
+            if _submitted_doc_ids(sdoc):
+                matched.append(sdoc)
+    return matched
+
+
+_RENTAL_INCOME_APPRAISAL_FALLBACK_TYPES = frozenset({
+    "rental income",
+    "fnma form 1007",
+    "fnma form 1025",
+})
+
+
 _CLEAN_MORTGAGE_TRADELINE_STATUSES = {"as agreed", "paid", "current"}
 
 
@@ -5798,6 +5829,32 @@ def run_satisfaction_pass(
                     total_checked += 1
                     total_satisfied_specs += len(satisfied_specs)
                     continue
+
+            # "Rental Income" / "FNMA Form 1007" / "FNMA Form 1025" fallback
+            # link: when no standalone Lease or Form 1007 exists in the
+            # manifest, link the submitted Appraisal Report's document_ids
+            # because Form 1007 is commonly bundled inside the appraisal PDF.
+            # Keep specifications open (satisfied_specifications=[]) and mark
+            # status="satisfied_but_review_required" so the UI / OCR Auditor
+            # verifies the embedded 1007 rather than assuming satisfaction.
+            if doc_type.strip().lower() in _RENTAL_INCOME_APPRAISAL_FALLBACK_TYPES:
+                appraisal_docs = _find_appraisal_report_docs(submitted_docs)
+                if appraisal_docs:
+                    app_ids: list[str] = []
+                    for adoc in appraisal_docs:
+                        for aid in _submitted_doc_ids(adoc):
+                            if aid not in app_ids:
+                                app_ids.append(aid)
+                    dr["satisfied_specifications"] = []
+                    dr["status"] = "satisfied_but_review_required"
+                    dr["document_ids"] = app_ids
+                    open_specs = _as_list(dr.get("specifications", []))
+                    if open_specs:
+                        dr["reasoning"] = _llm_summarize_document_requirements(
+                            doc_type, [], open_specs, None, dr.get("reasons_needed"),
+                        )
+                    continue
+
             dr["satisfied_specifications"] = []
             dr["status"] = "needed"
             dr["document_ids"] = []
