@@ -39,7 +39,7 @@ class TestLoadVersionInfo:
 
     def test_returns_generated_version_info_verbatim(self, tmp_path):
         generated = {
-            "version": "1.0.12",
+            "version": "1.0.38",
             "commit_sha": "abc123def456",
             "commit_sha_short": "abc123d",
             "commit_message": "fix: something",
