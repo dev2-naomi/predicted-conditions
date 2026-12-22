@@ -22,9 +22,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+ENGINE_VERSION = "1.0.12"
+
 VERSION_INFO_PATH = Path(__file__).parent / "version_info.json"
 
 _UNKNOWN_VERSION_INFO: dict = {
+    "version": ENGINE_VERSION,
     "commit_sha": None,
     "commit_sha_short": None,
     "commit_message": None,
@@ -46,7 +49,10 @@ def load_version_info(path: Path | None = None) -> dict:
     target = path if path is not None else VERSION_INFO_PATH
     if target.exists():
         try:
-            return json.loads(target.read_text())
+            data = json.loads(target.read_text())
+            if isinstance(data, dict) and "version" not in data:
+                data = {"version": ENGINE_VERSION, **data}
+            return data
         except (json.JSONDecodeError, OSError):
             pass
     return dict(_UNKNOWN_VERSION_INFO)
