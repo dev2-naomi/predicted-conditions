@@ -111,6 +111,94 @@ def _area_of(path: str) -> str:
     return head[0] if len(head) > 1 else "(root)"
 
 
+def _commit_version(base_version: str, index: int) -> str:
+    """Compute the semver string for the `index`-th newest commit (0 = HEAD)
+    by decrementing the patch component of `base_version` (e.g. 1.0.38 ->
+    1.0.37 -> 1.0.36). Returns '' if `base_version` is empty."""
+    if not base_version:
+        return ""
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(.*)$", base_version.strip())
+    if not m:
+        return base_version
+    major, minor, patch, suffix = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+    return f"{major}.{minor}.{max(0, patch - index)}{suffix}"
+
+
+_TRAILER_RE = re.compile(
+    r"^(co-authored-by|signed-off-by|reviewed-by|acked-by)\s*:",
+    re.IGNORECASE,
+)
+_NOISE_LINE_RE = re.compile(
+    r"^(full\s+(test\s+)?suite|verified(\s+via|\s+end-to-end|\s*:)|tests?\s*:|re-verified)",
+    re.IGNORECASE,
+)
+_FILE_PATH_RE = re.compile(
+    r"\b(?:api|tools|scripts|tests|data|plans|docs|infra|\.github)/[\w./-]+\b"
+)
+_CODE_IDENT_RE = re.compile(r"\b_[a-zA-Z0-9_]+\(\)?|\b[a-z]+_[a-z0-9_]+\(\)")
+_COMMIT_PREFIX_RE = re.compile(
+    r"^(?:feat|fix|chore|docs|refactor|test|perf|ci|build|style|data|merge)(?:\([^)]*\))?\s*:\s*",
+    re.IGNORECASE,
+)
+
+
+def _humanize_body(subject: str, body: str, merge: bool = False) -> str:
+    """Convert a git commit body into a concise, non-technical plain-English
+    summary suitable for PMs, ops, and clients."""
+    clean_subject = _COMMIT_PREFIX_RE.sub("", (subject or "").strip()).strip()
+    if clean_subject:
+        clean_subject = clean_subject[0].upper() + clean_subject[1:]
+
+    if merge and not (body or "").strip():
+        return f"Merged update: {clean_subject}." if clean_subject else "Merged updates into this release."
+
+    # Split into paragraphs, dropping git trailers and test/verification footers.
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for raw_line in (body or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current:
+                paragraphs.append(" ".join(current))
+                current = []
+            continue
+        if _TRAILER_RE.match(line):
+            continue
+        if _NOISE_LINE_RE.match(line):
+            # Stop collecting once we hit test/verification footers.
+            break
+        # Strip leading markdown list bullets for smooth prose.
+        line = re.sub(r"^[-*•]\s+", "", line)
+        current.append(line)
+    if current:
+        paragraphs.append(" ".join(current))
+
+    if not paragraphs:
+        return f"{clean_subject}." if clean_subject and not clean_subject.endswith(".") else clean_subject
+
+    # Clean up technical jargon (backticks, file paths, internal function names)
+    # and keep the lead paragraph (the high-level 'what & why' without per-file
+    # implementation bullets).
+    p = paragraphs[0]
+    p = p.replace("`", "")
+    p = _FILE_PATH_RE.sub("", p)
+    p = _CODE_IDENT_RE.sub("", p)
+    p = re.sub(r"\(\s*[,;:/-]*\s*\)", "", p)
+    p = re.sub(r"\bIn\s*,", "", p)
+    p = re.sub(r"\s{2,}", " ", p)
+    p = re.sub(r"\s+([.,;:])", r"\1", p).strip(" -:;")
+
+    summary = p.strip()
+    if not summary:
+        return f"{clean_subject}." if clean_subject and not clean_subject.endswith(".") else clean_subject
+
+    max_len = 360
+    if len(summary) > max_len:
+        cut = summary[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        summary = cut + "..."
+    return summary
+
+
 def build_version_info(
     *,
     commits: list[dict],
@@ -131,7 +219,7 @@ def build_version_info(
     total_add = 0
     total_del = 0
 
-    for c in commits:
+    for idx, c in enumerate(commits):
         files = files_by_sha.get(c["sha"], [])
         for f in files:
             f["path"] = _normalize_path(f["path"])
@@ -139,13 +227,15 @@ def build_version_info(
             areas.setdefault(_area_of(f["path"]), set()).add(f["path"])
             total_add += f["insertions"]
             total_del += f["deletions"]
+        is_merge = len(files) == 0 and c["subject"].lower().startswith("merge")
         recent.append({
+            "version": _commit_version(version, idx),
             "sha_short": c["sha_short"],
             "subject": c["subject"],
             "author": c["author"],
             "date": c["date"],
-            "body": c["body"],
-            "merge": len(files) == 0 and c["subject"].lower().startswith("merge"),
+            "body": _humanize_body(c["subject"], c["body"], merge=is_merge),
+            "merge": is_merge,
             "files": files,
         })
 
