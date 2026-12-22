@@ -120,6 +120,7 @@ def build_version_info(
     stage: str,
     deployed_at: str,
     commit_date: str,
+    version: str = "",
 ) -> dict:
     """Assemble the final version_info document. `commits` is newest-first,
     as returned by `git log`; `commits[0]` is the deployed commit."""
@@ -149,6 +150,7 @@ def build_version_info(
         })
 
     return {
+        "version": version,
         "commit_sha": commit_sha,
         "commit_sha_short": head.get("sha_short"),
         "commit_message": head.get("subject"),
@@ -188,6 +190,12 @@ def collect(n: int, branch: str, stage: str) -> dict:
 
     head_sha = commits[0]["sha"] if commits else _git("rev-parse", "HEAD").strip()
     head_date = commits[0]["date"] if commits else ""
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from api.version_info import ENGINE_VERSION
     return build_version_info(
         commits=commits,
         files_by_sha=files_by_sha,
@@ -196,6 +204,7 @@ def collect(n: int, branch: str, stage: str) -> dict:
         stage=stage,
         deployed_at=datetime.now(timezone.utc).isoformat(),
         commit_date=head_date,
+        version=ENGINE_VERSION,
     )
 
 

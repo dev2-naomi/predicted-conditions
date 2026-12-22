@@ -477,6 +477,12 @@ _DOCTYPE_ALIASES: dict[str, set[str]] = {
         # CATEGORY_ID_TO_DOC_TYPE. None of the guessed aliases above
         # matched it.
         "certified report delivery confirmation",
+        # Category 1531 (Notice of Right to Copy of Appraisal) and
+        # category 1033 (Acknowledgement of Receipt of Appraisal Report)
+        # also satisfy Appraisal Delivery Confirmation (e.g. Jaime Pressly).
+        "notice of right to copy of appraisal",
+        "acknowledgement of receipt of appraisal report",
+        "acknowledgment of receipt of appraisal report",
     },
     # Round-4 UAT: this canonical type had NO alias entry at all (unlike
     # every other title document). The real Task Tile category name for

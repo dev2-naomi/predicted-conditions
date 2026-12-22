@@ -247,6 +247,7 @@ CATEGORY_ID_TO_DOC_TYPE: dict[int, str] = {
     1473: "other",    # Insurance for E&O
     1475: "other",    # CA Finance Lenders Law Statement
     1509: "other",    # Other Appraisal Related Documentation
+    1033: "other",    # Acknowledgement of Receipt of Appraisal Report
     1531: "other",    # Notice of Right to Copy of Appraisal
     1753: "other",    # CA Hazard Insurance Disclosure
     1754: "other",    # CA Notice Right to Receive Appraisal
