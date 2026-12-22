@@ -23,6 +23,7 @@ import json
 import re
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 # Field/record separators for `git log --format`. Control characters so
 # they can't collide with commit subjects/bodies.
@@ -142,6 +143,26 @@ _COMMIT_PREFIX_RE = re.compile(
 )
 
 
+# Hand-written plain-English notes, keyed by commit subject (not SHA) because
+# cherry-picks give the same change a different SHA on dev and main. Lives in
+# api/ so that editing a note triggers a deploy (see aws-deploy.yml's paths).
+VERSION_NOTES_PATH = Path(__file__).resolve().parent.parent / "api" / "version_notes.json"
+
+# A commit whose message carries this line doesn't get its own version: it is
+# left out of recent_changes, so existing version numbers don't shift.
+_NO_BUMP_RE = re.compile(r"^version-bump:\s*none\s*$", re.IGNORECASE | re.MULTILINE)
+_MAX_SKIPPED = 5
+
+
+def load_version_notes(path: Path = VERSION_NOTES_PATH) -> dict[str, str]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _versioned_commits(commits: list[dict], n: int) -> list[dict]:
+    """The newest `n` commits that have their own version number."""
+    return [c for c in commits if not _NO_BUMP_RE.search(c["body"])][:n]
+
+
 def _humanize_body(subject: str, body: str, merge: bool = False) -> str:
     """Convert a git commit body into a concise, non-technical plain-English
     summary suitable for PMs, ops, and clients."""
@@ -209,10 +230,15 @@ def build_version_info(
     deployed_at: str,
     commit_date: str,
     version: str = "",
+    notes: dict[str, str] | None = None,
+    head: dict | None = None,
 ) -> dict:
     """Assemble the final version_info document. `commits` is newest-first,
-    as returned by `git log`; `commits[0]` is the deployed commit."""
-    head = commits[0] if commits else {}
+    as returned by `git log`. `head` is the deployed commit, when that isn't
+    `commits[0]` (see _NO_BUMP_RE). `notes` maps subject -> plain-English body;
+    commits without a note fall back to an automatic cleanup."""
+    notes = notes or {}
+    head = head or (commits[0] if commits else {})
     recent: list[dict] = []
     all_paths: set[str] = set()
     areas: dict[str, set[str]] = {}
@@ -234,7 +260,7 @@ def build_version_info(
             "subject": c["subject"],
             "author": c["author"],
             "date": c["date"],
-            "body": _humanize_body(c["subject"], c["body"], merge=is_merge),
+            "body": notes.get(c["subject"]) or _humanize_body(c["subject"], c["body"], merge=is_merge),
             "merge": is_merge,
             "files": files,
         })
@@ -272,22 +298,21 @@ def _git(*args: str) -> str:
 def collect(n: int, branch: str, stage: str) -> dict:
     """Gather real git data for the last `n` commits and build the document."""
     meta_fmt = _FIELD.join(["%H", "%h", "%s", "%an", "%cI", "%b"]) + _RECORD
-    commits = parse_meta(_git("log", f"-{n}", f"--format={meta_fmt}"))
+    commits = parse_meta(_git("log", f"-{n + _MAX_SKIPPED}", f"--format={meta_fmt}"))
     numstat_text = _git(
-        "log", f"-{n}", "--no-merges", "--numstat", f"--format={_HEADER_PREFIX}%H"
+        "log", f"-{n + _MAX_SKIPPED}", "--no-merges", "--numstat", f"--format={_HEADER_PREFIX}%H"
     )
     files_by_sha = parse_numstat(numstat_text)
 
     head_sha = commits[0]["sha"] if commits else _git("rev-parse", "HEAD").strip()
     head_date = commits[0]["date"] if commits else ""
     import sys
-    from pathlib import Path
     repo_root = str(Path(__file__).resolve().parent.parent)
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
     from api.version_info import ENGINE_VERSION
     return build_version_info(
-        commits=commits,
+        commits=_versioned_commits(commits, n),
         files_by_sha=files_by_sha,
         commit_sha=head_sha,
         branch=branch,
@@ -295,6 +320,8 @@ def collect(n: int, branch: str, stage: str) -> dict:
         deployed_at=datetime.now(timezone.utc).isoformat(),
         commit_date=head_date,
         version=ENGINE_VERSION,
+        notes=load_version_notes(),
+        head=commits[0] if commits else None,
     )
 
 
