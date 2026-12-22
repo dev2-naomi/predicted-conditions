@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-ENGINE_VERSION = "1.0.12"
+ENGINE_VERSION = "1.0.38"
 
 VERSION_INFO_PATH = Path(__file__).parent / "version_info.json"
 
