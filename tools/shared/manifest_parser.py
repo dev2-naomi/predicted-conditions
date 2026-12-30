@@ -35,6 +35,8 @@ De-duplication strategy:
         the latest one as before. Docs with no identifiable single-person
         name (loan-level docs like appraisal or title) get an empty
         signature, preserving prior dedup behavior.
+      * ``blob_id`` is added for categories where each uploaded file is its
+        own document (see ``_ONE_DOCUMENT_PER_FILE_CATEGORIES``).
   - Within each group, keep the document whose indexing task has the
     latest end_time (most recent / most accurate extraction).
   - Across groups within the same category, keep all entries — they
@@ -271,6 +273,24 @@ CATEGORY_ID_TO_DOC_TYPE: dict[int, str] = {
     2185: "other",    # LOE for HOA Dues
     2312: "other",    # Attention Closing Agents
 }
+
+
+# Categories where separately uploaded files are always separate documents.
+# One income worksheet is prepared per bank account, but the metadata is just
+# the borrower's name and group_name "1" on every one, so the dedup below saw
+# three accounts' worksheets as one document re-extracted three times and kept
+# only one (thread d1a03814, 30 Dec 2026). Keyed on blob_id, which is per
+# uploaded file: re-extractions of the same file still collapse.
+_ONE_DOCUMENT_PER_FILE_CATEGORIES: frozenset[int] = frozenset({
+    363,  # Income Calculations Worksheet
+})
+
+
+def _file_signature(category_id: object, doc: dict) -> str:
+    """Extra dedup key for _ONE_DOCUMENT_PER_FILE_CATEGORIES, else ""."""
+    if str(category_id) not in {str(c) for c in _ONE_DOCUMENT_PER_FILE_CATEGORIES}:
+        return ""
+    return str(doc.get("blob_id") or doc.get("id") or "")
 
 
 def _build_task_index(tasks: list[dict]) -> dict[str, int]:
@@ -1014,7 +1034,7 @@ def _parse_manifest_dict(manifest: dict) -> list[dict]:
         base_key = (category_id, group_name, specific_type)
         person_sig = _person_signature(metadata) if len(base_key_names.get(base_key, ())) >= 2 else ""
 
-        key = (category_id, group_name, specific_type, person_sig)
+        key = (category_id, group_name, specific_type, person_sig, _file_signature(category_id, doc))
         doc_id = doc.get("id", "")
         ts = task_index.get(doc_id, 0)
         rank = _doc_rank(metadata, ts)
@@ -1033,9 +1053,7 @@ def _parse_manifest_dict(manifest: dict) -> list[dict]:
     paystub_entries: list[dict] = []
     bank_statement_entries: list[dict] = []
 
-    for (category_id, _group_name, _specific_type, _person_sig), (doc, _ts) in sorted(
-        groups.items(), key=lambda x: (x[0][0], x[0][1], x[0][2], x[0][3])
-    ):
+    for (category_id, *_rest), (doc, _ts) in sorted(groups.items(), key=lambda x: x[0]):
         cat = doc.get("category") or {}
         category_name = cat.get("category_name", "unknown")
         metadata = doc.get("metadata") or {}

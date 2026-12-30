@@ -4621,6 +4621,68 @@ def _guard_flood_zone_metadata_required(
 
 
 # ---------------------------------------------------------------------------
+# Deterministic guard for the Bank Statement Analysis Worksheet
+# ---------------------------------------------------------------------------
+#
+# Worksheet metadata carries only the borrower's name -- no deposits, trend
+# or balances -- and the 1003's employment/citizenship fields are often blank
+# even when the form is filled in. Neither gap may be read as a pass.
+_WORKSHEET_TREND_SPEC_KEYWORDS = ("declining income", "ending balances")
+_WORKSHEET_1003_SPEC_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "self-employed for at least 2 years": ("self_employed", "tenure"),
+    "minimum of 2 years employment history": ("tenure",),
+    "non-permanent resident aliens": ("citizenship",),
+    "foreign nationals": ("citizenship",),
+    "at least one of the borrowers must be self-employed": ("self_employed",),
+}
+
+
+def _1003_evidence(all_fields: list[dict]) -> set[str]:
+    """Which facts the 1003(s) among *all_fields* actually carry a value for.
+    Citizenship must be present for every borrower, the rest for any."""
+    borrowers = [
+        b for f in all_fields if f.get("new1003Borrowers") for b in _1003_borrowers(f)
+    ]
+    evidence: set[str] = set()
+    if borrowers and all(str(b.get("citizenship") or "").strip() for b in borrowers):
+        evidence.add("citizenship")
+    for b in borrowers:
+        for key in ("section1b", "section1c", "section1d"):
+            job = b.get(key)
+            if not isinstance(job, dict):
+                continue
+            if job.get("selfEmployed") is True and key != "section1d":
+                evidence.add("self_employed")
+            tenure = job.get("yrsOnThisJob")
+            if job.get("startDate") or (isinstance(tenure, dict) and any(tenure.values())):
+                evidence.add("tenure")
+    return evidence
+
+
+def _guard_worksheet_requires_evidence(
+    doc_type: str,
+    satisfied_specs: list[dict],
+    all_fields: list[dict],
+) -> None:
+    """Keep worksheet specs open for the OCR Auditor when the metadata has no
+    evidence for them. Mutates satisfied_specs in place."""
+    if _canonical_doc_type(doc_type) != "non qm bank statement analysis worksheet":
+        return
+    evidence = _1003_evidence(all_fields)
+
+    def _unsupported(spec: dict) -> bool:
+        text = (spec.get("specification") or "").lower()
+        if any(kw in text for kw in _WORKSHEET_TREND_SPEC_KEYWORDS):
+            return True
+        return any(
+            kw in text and not evidence.issuperset(needed)
+            for kw, needed in _WORKSHEET_1003_SPEC_KEYWORDS.items()
+        )
+
+    satisfied_specs[:] = [s for s in satisfied_specs if not _unsupported(s)]
+
+
+# ---------------------------------------------------------------------------
 # Deterministic backstop for 2 real-field-backed Bank Statement specs
 # (ticket 4276 AC3/AC4 follow-up, 25 Nov 2026) — built on top of
 # _annotate_bank_statement_coverage's _coverage_span_days/_coverage_gaps/
@@ -5258,39 +5320,16 @@ def _build_reference_context(scenario_summary: dict, submitted_docs: list[dict])
 
 
 # ---------------------------------------------------------------------------
-# 1003 (URLA) completeness + consistency check
+# 1003 (URLA) completeness spec -- always left open for the OCR Auditor
 # ---------------------------------------------------------------------------
 #
-# The mandatory 1003 request carries the spec "All sections complete and
-# consistent with the loan terms and program".  That is not a discrete
-# attribute the generic checker can confirm (there is no single field for it,
-# and the 1003 is deliberately not cross-referenced against itself), so it is
-# evaluated directly here against the extracted URLA fields:
-#
-#   Completeness — every borrower must have identity (§1a) populated; that's
-#     the one thing that can never legitimately be "not applicable" (an
-#     application has to say who's applying). All other sections — income
-#     §1b–1e, assets §2a, subject property/loan terms §4a, declarations §5a,
-#     and the isSectionXX-conditional ones (§1c/1d, §2c/2d, §3a, §4b) — are
-#     NOT required to contain data. A section with an isSectionXX flag set
-#     true but every leaf value null is the exact same "flag/content
-#     mismatch" pattern as a credit report's null-stub adverse-item field
-#     (see the confirmed-clean/empty-data exception in _SATISFACTION_INSTRUCTIONS)
-#     or a Purchase Contract's absent assignment clause — the extractor
-#     couldn't map real content to the field, and there's no reliable way to
-#     tell that apart from a genuine "does not apply" from the structured
-#     JSON alone, so both are treated as satisfied rather than a completeness
-#     gap. (Previously these were hard-required, which meant a checkbox/
-#     content mismatch on the source PDF — or a borrower type like Retired/
-#     Fixed Income where §1b legitimately doesn't apply — permanently kept
-#     this spec unsatisfied with no way to clear it.)
-#   Consistency  — loan-level values the 1003 exposes (loan amount, subject
-#     property address, occupancy, purpose) do not conflict with the
-#     eligibility-locked loan facts. Still enforced — an actual conflict is
-#     real evidence of a problem, unlike an empty/null section.
-#
-# The spec clears once every borrower has identity data AND nothing on the
-# 1003 contradicts the loan; otherwise it stays open for reviewer follow-up.
+# "All sections complete and consistent with the loan terms and program"
+# cannot be judged from the manifest. The 1003 extraction schema returns the
+# same empty object for a section the applicant left blank and for one with
+# "Does not apply" ticked, so any verdict here is a guess. It used to be
+# satisfied on borrower name + property ZIP alone, which passed a 1003 whose
+# Assets section (2a) was blank (thread d1a03814, 30 Dec 2026). Only the OCR
+# text shows the "[X]"/"[ ] Does not apply" markers, so the auditor decides.
 
 _1003_BORROWER_KEYS = ("new1003Borrowers", "borrowers")
 
@@ -5298,23 +5337,6 @@ _1003_BORROWER_KEYS = ("new1003Borrowers", "borrowers")
 def _is_1003_completeness_spec(spec_text: str) -> bool:
     t = (spec_text or "").lower()
     return "complete and consistent" in t or "sections complete" in t
-
-
-def _has_any_value(obj: Any) -> bool:
-    """True if *obj* contains at least one non-empty leaf value."""
-    if obj is None:
-        return False
-    if isinstance(obj, bool):
-        return obj
-    if isinstance(obj, (int, float)):
-        return True
-    if isinstance(obj, str):
-        return obj.strip() != ""
-    if isinstance(obj, dict):
-        return any(_has_any_value(v) for v in obj.values())
-    if isinstance(obj, list):
-        return any(_has_any_value(v) for v in obj)
-    return bool(obj)
 
 
 def _1003_borrowers(extracted_fields: dict) -> list[dict]:
@@ -5325,162 +5347,27 @@ def _1003_borrowers(extracted_fields: dict) -> list[dict]:
     return []
 
 
-def _1003_borrower_name(b: dict) -> str:
-    nm = b.get("name") if isinstance(b.get("name"), dict) else b
-    if not isinstance(nm, dict):
-        return ""
-    parts = [nm.get("firstName"), nm.get("middleName"), nm.get("lastName")]
-    return " ".join(str(p).strip() for p in parts if p).strip()
-
-
-def _to_number(v: Any) -> float | None:
-    if isinstance(v, bool):
-        return None
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
-        digits = re.sub(r"[^0-9.]", "", v)
-        try:
-            return float(digits) if digits else None
-        except ValueError:
-            return None
-    return None
-
-
 def _norm_text(v: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(v or "").lower()).strip()
-
-
-# Occupancy is recorded very differently across systems — the loan file
-# commonly uses the URLA/investor codes ("NOO", "OO", "SH"), while a 1003
-# extraction typically spells out the plain-English occupancy intent
-# ("Investment Property", "Primary Residence", "Second Home"). A raw
-# substring compare (e.g. "investment property" vs "noo") never overlaps
-# even though they mean the same thing, which made the 1003 consistency
-# check flag a false conflict on every investment-property loan. Bucket both
-# sides into the same small set of canonical occupancy types before
-# comparing so real synonyms match and only genuine mismatches (e.g. the
-# 1003 saying "Primary Residence" when the loan file says "NOO") still flag.
-_OCCUPANCY_BUCKETS: dict[str, str] = {
-    "noo": "investment", "non owner occupied": "investment",
-    "nonowneroccupied": "investment", "investment": "investment",
-    "investment property": "investment", "rental property": "investment",
-    "oo": "primary", "owner occupied": "primary",
-    "primary residence": "primary", "primary home": "primary",
-    "principal residence": "primary",
-    "sh": "second_home", "second home": "second_home",
-    "secondary residence": "second_home", "vacation home": "second_home",
-}
-
-
-def _occupancy_bucket(v: Any) -> str:
-    t = _norm_text(v)
-    if t in _OCCUPANCY_BUCKETS:
-        return _OCCUPANCY_BUCKETS[t]
-    # Fall back to substring containment against the known phrases (handles
-    # values with extra words, e.g. "Investment Property - Non Owner").
-    for phrase, bucket in _OCCUPANCY_BUCKETS.items():
-        if phrase in t or t in phrase:
-            return bucket
-    return t
-
-
-def _evaluate_1003_completeness_consistency(
-    extracted_fields: dict,
-    reference_context: dict | None,
-) -> tuple[bool, str]:
-    """Return (satisfied, reason) for the 1003 'complete and consistent' spec."""
-    borrowers = _1003_borrowers(extracted_fields)
-    if not borrowers:
-        return False, "No borrower application data was extracted from the 1003."
-
-    # --- Completeness: only borrower identity is a hard requirement ---
-    # Every other section (income, assets, subject property/loan terms,
-    # declarations, and all isSectionXX-conditional sections) is allowed to
-    # be empty/null — see the module comment above for why an empty section
-    # is treated the same as "confirmed not applicable" rather than a gap.
-    missing_all: list[str] = []
-    for idx, b in enumerate(borrowers):
-        label = _1003_borrower_name(b) or f"borrower #{idx + 1}"
-        if not _1003_borrower_name(b):
-            missing_all.append(f"{label}: identity (§1a)")
-
-    if missing_all:
-        return False, (
-            "Incomplete — the following 1003 sections have no extracted data: "
-            + "; ".join(missing_all)
-        )
-
-    # --- Consistency: loan-level values on the 1003 must match loan facts ---
-    loan_facts = (reference_context or {}).get("loan_facts", {}) or {}
-    primary = borrowers[0]
-    s4a = primary.get("section4a") or {}
-    conflicts: list[str] = []
-    checked: list[str] = []
-
-    la_1003 = _to_number(s4a.get("loanAmount"))
-    la_ref = _to_number(loan_facts.get("loan_amount"))
-    if la_1003 and la_ref:
-        checked.append("loan amount")
-        if abs(la_1003 - la_ref) > max(1.0, 0.01 * la_ref):
-            conflicts.append(f"loan amount ({la_1003:.0f} vs loan file {la_ref:.0f})")
-
-    subj = loan_facts.get("subject_property", {}) or {}
-    addr = s4a.get("propertyAddress") or {}
-    if isinstance(addr, dict) and subj:
-        z1 = str(addr.get("zipCode") or addr.get("zip") or "").strip()[:5]
-        z2 = str(subj.get("zip") or subj.get("zipCode") or "").strip()[:5]
-        if z1 and z2:
-            checked.append("property ZIP")
-            if z1 != z2:
-                conflicts.append(f"property ZIP ({z1} vs loan file {z2})")
-
-    occ_1003 = _norm_text(s4a.get("occupancy"))
-    occ_ref = _norm_text(loan_facts.get("occupancy"))
-    if occ_1003 and occ_ref:
-        checked.append("occupancy")
-        if _occupancy_bucket(s4a.get("occupancy")) != _occupancy_bucket(loan_facts.get("occupancy")):
-            conflicts.append(f"occupancy ({s4a.get('occupancy')} vs loan file {loan_facts.get('occupancy')})")
-
-    if conflicts:
-        return False, "Inconsistent with the loan terms: " + "; ".join(conflicts)
-
-    consistency_note = (
-        f"no conflicts found against the loan file ({', '.join(checked)})"
-        if checked else "no loan-level values were present on the 1003 to cross-check"
-    )
-    return True, (
-        "Borrower identity is present for all applicants, and "
-        + consistency_note + "."
-    )
 
 
 def _check_1003_specs(
     doc_type: str,
     specifications: list,
     extracted_fields: dict,
-    reference_context: dict | None,
 ) -> list[dict]:
     """Satisfaction check for the 1003.
 
-    The generic 'complete and consistent' spec is evaluated deterministically
-    (completeness + consistency); any other specs (e.g. signed/dated) fall back
-    to the standard extracted-fields LLM check, confirmed from the 1003's own
-    fields only (no reference context, since the 1003 IS the reference).
+    The "complete and consistent" spec is never sent to the check, so it
+    always stays open for the OCR Auditor (see the module comment above).
+    Other specs (e.g. signed/dated) use the standard extracted-fields LLM
+    check, from the 1003's own fields only since the 1003 IS the reference.
     """
-    completeness_specs: list = []
-    other_specs: list = []
-    for s in _as_list(specifications):
-        (completeness_specs if _is_1003_completeness_spec(_spec_text(s)) else other_specs).append(s)
-
-    satisfied = _llm_check_specs(doc_type, other_specs, extracted_fields, reference_context=None)
-
-    for s in completeness_specs:
-        ok, reason = _evaluate_1003_completeness_consistency(extracted_fields, reference_context)
-        if ok:
-            satisfied.append({"specification": _spec_text(s), "reason": reason})
-
-    return satisfied
+    checkable = [
+        s for s in _as_list(specifications)
+        if not _is_1003_completeness_spec(_spec_text(s))
+    ]
+    return _llm_check_specs(doc_type, checkable, extracted_fields, reference_context=None)
 
 
 def _attribute_satisfied_specs(
@@ -6233,18 +6120,17 @@ def run_satisfaction_pass(
 
         extracted: dict | list[dict] = all_fields[0] if len(all_fields) == 1 else all_fields
 
-        # The 1003 is special: its own consistency/completeness spec is
-        # evaluated deterministically against the extracted URLA sections and
-        # the eligibility-locked loan facts (see _check_1003_specs). Every other
+        # The 1003 is special: its completeness spec is always left open for
+        # the OCR Auditor (see _check_1003_specs). Every other
         # document passes the authoritative loan facts as reference context so
         # consistency specs (name/address/amount matching) are cross-checked
         # against the loan file rather than confirmed from the doc alone.
         if _canonical_doc_type(doc_type) == "loan application (1003)":
-            # 1003 completeness/consistency is always evaluated against a
-            # single document (the primary match) — it doesn't have a
+            # The 1003 is always evaluated against a single document (the
+            # primary match) — it doesn't have a
             # multi-document "coverage" concept like W2s/paystubs do.
             satisfied_specs = _check_1003_specs(
-                doc_type, dr.get("specifications", []), all_fields[0], reference_context
+                doc_type, dr.get("specifications", []), all_fields[0]
             )
         else:
             labeled_extracted: dict | list[dict] = (
@@ -6298,7 +6184,7 @@ def run_satisfaction_pass(
         _apply_flood_hazard_determination_backstop(
             doc_type, dr.get("specifications", []), satisfied_specs, all_fields,
         )
-        # Deterministic guards against two false-positive satisfaction patterns:
+        # Deterministic guards against false-positive satisfaction patterns:
         # (1) Credit Report 'all credit references' must verify 100% of
         #     1003 liability holders (not just a majority);
         # (2) Flood Hazard Determination SFHA / flood-zone specs must remain
@@ -6308,6 +6194,11 @@ def run_satisfaction_pass(
             doc_type, satisfied_specs, all_fields, reference_context,
         )
         _guard_flood_zone_metadata_required(
+            doc_type, satisfied_specs, all_fields,
+        )
+        # (3) Bank Statement Analysis Worksheet income-trend and 1003-backed
+        #     specs must stay open when the metadata carries no evidence.
+        _guard_worksheet_requires_evidence(
             doc_type, satisfied_specs, all_fields,
         )
         # Deterministic backstop for 2 real-field-backed Bank Statement
