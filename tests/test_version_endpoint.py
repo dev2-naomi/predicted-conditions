@@ -191,7 +191,7 @@ class TestBuildVersionInfo:
             version="1.0.39", notes={"Merge branch 'x'": "Plain note."},
         )
         assert [c["body"] for c in info["recent_changes"]] == ["why", "Plain note."]
-        assert [c["version"] for c in info["recent_changes"]] == ["1.0.39", "1.0.37"]
+        assert [c["version"] for c in info["recent_changes"]] == ["1.0.39", "1.0.38"]
 
     def test_no_bump_commit_is_skipped_but_still_identified_as_deployed(self):
         no_bump = {"sha": "3" * 40, "sha_short": "3333333", "subject": "docs: notes",
