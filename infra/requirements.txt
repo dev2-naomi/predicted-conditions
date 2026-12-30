@@ -1,2 +1,3 @@
-aws-cdk-lib>=2.150.0
+# 2.280.0+ needs CDK CLI >=2.1153.0, which needs Node 22; the deploy workflow runs Node 20.
+aws-cdk-lib>=2.150.0,<2.280.0
 constructs>=10.0.0
