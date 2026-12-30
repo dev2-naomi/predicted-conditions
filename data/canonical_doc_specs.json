@@ -1252,6 +1252,9 @@
       {
         "text": "Borrowers must be self-employed for at least 2 years.",
         "condition": null,
+        "cross_references": [
+          "loan application (1003)"
+        ],
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {
@@ -1262,16 +1265,25 @@
       {
         "text": "The Employment Section of the application must include a minimum of 2 years employment history.",
         "condition": null,
+        "cross_references": [
+          "loan application (1003)"
+        ],
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {
         "text": "Non-Permanent Resident Aliens without U.S. Credit are ineligible.",
         "condition": null,
+        "cross_references": [
+          "loan application (1003)"
+        ],
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {
         "text": "Foreign Nationals are ineligible.",
         "condition": null,
+        "cross_references": [
+          "loan application (1003)"
+        ],
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {
@@ -1282,6 +1294,9 @@
       {
         "text": "At least one of the borrowers must be self-employed.",
         "condition": null,
+        "cross_references": [
+          "loan application (1003)"
+        ],
         "heading": "BANK STATEMENT GENERAL REQUIREMENTS (ALT DOC)"
       },
       {

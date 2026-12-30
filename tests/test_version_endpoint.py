@@ -39,7 +39,7 @@ class TestLoadVersionInfo:
 
     def test_returns_generated_version_info_verbatim(self, tmp_path):
         generated = {
-            "version": "1.0.38",
+            "version": "1.0.39",
             "commit_sha": "abc123def456",
             "commit_sha_short": "abc123d",
             "commit_message": "fix: something",
@@ -188,10 +188,10 @@ class TestBuildVersionInfo:
         info = gvi.build_version_info(
             commits=self._commits(), files_by_sha={}, commit_sha="1" * 40,
             branch="dev", stage="dev", deployed_at="t", commit_date="d",
-            version="1.0.38", notes={"Merge branch 'x'": "Plain note."},
+            version="1.0.39", notes={"Merge branch 'x'": "Plain note."},
         )
         assert [c["body"] for c in info["recent_changes"]] == ["why", "Plain note."]
-        assert [c["version"] for c in info["recent_changes"]] == ["1.0.38", "1.0.37"]
+        assert [c["version"] for c in info["recent_changes"]] == ["1.0.39", "1.0.37"]
 
     def test_no_bump_commit_is_skipped_but_still_identified_as_deployed(self):
         no_bump = {"sha": "3" * 40, "sha_short": "3333333", "subject": "docs: notes",
@@ -200,11 +200,11 @@ class TestBuildVersionInfo:
         info = gvi.build_version_info(
             commits=gvi._versioned_commits(commits, 15), files_by_sha={},
             commit_sha="3" * 40, branch="dev", stage="dev", deployed_at="t",
-            commit_date="d", version="1.0.38", head=no_bump,
+            commit_date="d", version="1.0.39", head=no_bump,
         )
         assert info["commit_sha_short"] == "3333333"
         assert info["recent_changes"][0]["sha_short"] == "1111111"
-        assert info["recent_changes"][0]["version"] == "1.0.38"
+        assert info["recent_changes"][0]["version"] == "1.0.39"
 
 
 def test_version_notes_are_short_and_free_of_code():

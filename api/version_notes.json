@@ -1,4 +1,6 @@
 {
+  "fix: link every income worksheet and leave 1003 completeness to the OCR Auditor": "When a borrower has several income worksheets, the engine now links all of them instead of only one, so a declining account is no longer missed. Borrower questions such as time self-employed are now compared with the loan application. The engine also no longer marks the loan application as complete by itself. That is now left to a check of the document's actual text.",
+  "feat: document-level reasoning summary for open/unsatisfied requirements": "Each condition that still has open items now includes a short explanation of what has been confirmed and what is still missing, so reviewers can see at a glance why it is open.",
   "feat: add per-commit version and non-technical body summary to /version": "The version page now shows a version number next to every recent update, and each update is described in plain English so anyone can follow what changed.",
   "chore: bump ENGINE_VERSION 1.0.12 -> 1.0.38": "Updated the engine's version number from 1.0.12 to 1.0.38 to better reflect how many updates were made over the past two weeks. Nothing changed in how loans are reviewed.",
   "feat: add ENGINE_VERSION 1.0.12 to /version endpoint": "The engine now has its own version number, making it easy to tell which release is running. Nothing changed in how loans are reviewed.",
