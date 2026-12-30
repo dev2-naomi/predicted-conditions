@@ -206,6 +206,16 @@ class TestBuildVersionInfo:
         assert info["recent_changes"][0]["sha_short"] == "1111111"
         assert info["recent_changes"][0]["version"] == "1.0.39"
 
+    def test_shared_version_commits_stay_listed_without_shifting_older_versions(self):
+        shared = {"sha": "4" * 40, "sha_short": "4444444", "author": "Anton", "date": "d", "body": "",
+                  "subject": "fix: shorten document-requirements reasoning to 2-3 sentences max"}
+        first, second = self._commits()
+        info = gvi.build_version_info(
+            commits=[first, shared, second], files_by_sha={}, commit_sha="1" * 40,
+            branch="main", stage="prod", deployed_at="t", commit_date="d", version="1.0.39",
+        )
+        assert [c["version"] for c in info["recent_changes"]] == ["1.0.39", "1.0.38", "1.0.38"]
+
 
 def test_version_notes_are_short_and_free_of_code():
     notes = gvi.load_version_notes()

@@ -153,6 +153,13 @@ VERSION_NOTES_PATH = Path(__file__).resolve().parent.parent / "api" / "version_n
 _NO_BUMP_RE = re.compile(r"^version-bump:\s*none\s*$", re.IGNORECASE | re.MULTILINE)
 _MAX_SKIPPED = 5
 
+# Released to main under 1.0.38 without a bump of their own. They stay listed,
+# but share that version so main and dev number every other commit the same.
+_SHARED_VERSION_SUBJECTS = frozenset({
+    "feat: document-level reasoning summary for open/unsatisfied requirements",
+    "fix: shorten document-requirements reasoning to 2-3 sentences max",
+})
+
 
 def load_version_notes(path: Path = VERSION_NOTES_PATH) -> dict[str, str]:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -245,7 +252,8 @@ def build_version_info(
     total_add = 0
     total_del = 0
 
-    for idx, c in enumerate(commits):
+    version_index = 0
+    for c in commits:
         files = files_by_sha.get(c["sha"], [])
         for f in files:
             f["path"] = _normalize_path(f["path"])
@@ -255,7 +263,7 @@ def build_version_info(
             total_del += f["deletions"]
         is_merge = len(files) == 0 and c["subject"].lower().startswith("merge")
         recent.append({
-            "version": _commit_version(version, idx),
+            "version": _commit_version(version, version_index),
             "sha_short": c["sha_short"],
             "subject": c["subject"],
             "author": c["author"],
@@ -264,6 +272,8 @@ def build_version_info(
             "merge": is_merge,
             "files": files,
         })
+        if c["subject"] not in _SHARED_VERSION_SUBJECTS:
+            version_index += 1
 
     return {
         "version": version,
